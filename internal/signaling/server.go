@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -156,53 +157,214 @@ type Server struct {
 	pendingMu       sync.Mutex
 	pendingRequests map[string]*PendingRequest
 	logFilePath     string
+	wsConnMu        sync.Mutex
+	ipWsConns       map[string]int
+	maxWsPerIP      int
+	stopCleanup     chan struct{}
 }
 
 func (s *Server) isRateLimited(clientIP, targetID string) bool {
-	key := fmt.Sprintf("%s:%s", clientIP, cleanID(targetID))
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
 
-	attempt, exists := s.failedLogins[key]
-	if !exists {
-		return false
+	now := time.Now()
+
+	// 1. Bloqueio global por IP (mitiga ataques distribuidos ou spray contra multiplos alvos/portal)
+	ipKey := fmt.Sprintf("ip:%s", clientIP)
+	if attempt, exists := s.failedLogins[ipKey]; exists && now.Before(attempt.lockUntil) {
+		return true
 	}
-	return time.Now().Before(attempt.lockUntil)
+
+	// 2. Bloqueio especifico para o TargetID
+	if targetID != "" {
+		targetKey := fmt.Sprintf("%s:%s", clientIP, cleanID(targetID))
+		if attempt, exists := s.failedLogins[targetKey]; exists && now.Before(attempt.lockUntil) {
+			return true
+		}
+	}
+
+	return false
 }
 
-func (s *Server) recordFailedAttempt(clientIP, targetID string) {
-	key := fmt.Sprintf("%s:%s", clientIP, cleanID(targetID))
-	s.rateMu.Lock()
-	defer s.rateMu.Unlock()
-
+func (s *Server) recordAttemptLocked(key string, now time.Time, threshold int) {
 	attempt, exists := s.failedLogins[key]
-	if !exists || time.Since(attempt.lastFail) > 2*time.Minute {
+	if !exists || now.Sub(attempt.lastFail) > 24*time.Hour {
 		s.failedLogins[key] = &loginAttempt{
 			count:    1,
-			lastFail: time.Now(),
+			lastFail: now,
 		}
 		return
 	}
 
 	attempt.count++
-	attempt.lastFail = time.Now()
-	if attempt.count >= 5 {
-		attempt.lockUntil = time.Now().Add(60 * time.Second)
+	attempt.lastFail = now
+
+	// Backoff progressivo:
+	// >= threshold + 10: 24 horas (IP ban temporario)
+	// >= threshold + 5: 30 minutos
+	// >= threshold: 5 minutos
+	if attempt.count >= threshold+10 {
+		attempt.lockUntil = now.Add(24 * time.Hour)
+	} else if attempt.count >= threshold+5 {
+		attempt.lockUntil = now.Add(30 * time.Minute)
+	} else if attempt.count >= threshold {
+		attempt.lockUntil = now.Add(5 * time.Minute)
 	}
 }
 
-func (s *Server) resetFailedAttempts(clientIP, targetID string) {
-	key := fmt.Sprintf("%s:%s", clientIP, cleanID(targetID))
+func (s *Server) recordFailedAttempt(clientIP, targetID string) {
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
-	delete(s.failedLogins, key)
+
+	now := time.Now()
+
+	if targetID != "" {
+		targetKey := fmt.Sprintf("%s:%s", clientIP, cleanID(targetID))
+		s.recordAttemptLocked(targetKey, now, 5)
+	}
+
+	ipKey := fmt.Sprintf("ip:%s", clientIP)
+	s.recordAttemptLocked(ipKey, now, 10)
+}
+
+func (s *Server) resetFailedAttempts(clientIP, targetID string) {
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+
+	if targetID != "" {
+		delete(s.failedLogins, fmt.Sprintf("%s:%s", clientIP, cleanID(targetID)))
+	}
+	delete(s.failedLogins, fmt.Sprintf("ip:%s", clientIP))
+}
+
+func (s *Server) rateLimitRemaining(clientIP, targetID string) time.Duration {
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+
+	now := time.Now()
+	var maxLock time.Time
+
+	ipKey := fmt.Sprintf("ip:%s", clientIP)
+	if attempt, exists := s.failedLogins[ipKey]; exists && now.Before(attempt.lockUntil) {
+		if attempt.lockUntil.After(maxLock) {
+			maxLock = attempt.lockUntil
+		}
+	}
+
+	if targetID != "" {
+		targetKey := fmt.Sprintf("%s:%s", clientIP, cleanID(targetID))
+		if attempt, exists := s.failedLogins[targetKey]; exists && now.Before(attempt.lockUntil) {
+			if attempt.lockUntil.After(maxLock) {
+				maxLock = attempt.lockUntil
+			}
+		}
+	}
+
+	if maxLock.After(now) {
+		return time.Until(maxLock)
+	}
+	return 0
+}
+
+func formatDuration(d time.Duration) string {
+	if d <= time.Minute {
+		return fmt.Sprintf("%d segundos", int(d.Seconds()))
+	}
+	if d <= time.Hour {
+		mins := int(d.Minutes()) + 1
+		return fmt.Sprintf("%d minutos", mins)
+	}
+	hours := int(d.Hours()) + 1
+	return fmt.Sprintf("%d horas", hours)
+}
+
+func extractIPFromAddr(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "127.0.0.1"
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err == nil && host != "" {
+		return host
+	}
+	return addr
+}
+
+func getClientIP(r *http.Request) string {
+	if r == nil {
+		return "127.0.0.1"
+	}
+	if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
+		return cfIP
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		if len(parts) > 0 {
+			clientPart := strings.TrimSpace(parts[0])
+			if clientPart != "" {
+				return clientPart
+			}
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	return extractIPFromAddr(r.RemoteAddr)
+}
+
+func (s *Server) acquireWSConnection(ip string) bool {
+	s.wsConnMu.Lock()
+	defer s.wsConnMu.Unlock()
+	current := s.ipWsConns[ip]
+	limit := s.maxWsPerIP
+	if limit <= 0 {
+		limit = 25
+	}
+	if current >= limit {
+		return false
+	}
+	s.ipWsConns[ip] = current + 1
+	return true
+}
+
+func (s *Server) releaseWSConnection(ip string) {
+	s.wsConnMu.Lock()
+	defer s.wsConnMu.Unlock()
+	if current := s.ipWsConns[ip]; current > 1 {
+		s.ipWsConns[ip] = current - 1
+	} else {
+		delete(s.ipWsConns, ip)
+	}
+}
+
+func (s *Server) cleanupExpiredRateLimits() {
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+
+	now := time.Now()
+	for k, v := range s.failedLogins {
+		if now.After(v.lockUntil) && now.Sub(v.lastFail) > 2*time.Hour {
+			delete(s.failedLogins, k)
+		}
+	}
+
+	if len(s.failedLogins) > 5000 {
+		for k := range s.failedLogins {
+			delete(s.failedLogins, k)
+			if len(s.failedLogins) <= 2500 {
+				break
+			}
+		}
+	}
 }
 
 func NewServer() *Server {
 	secret := strings.TrimSpace(os.Getenv("ADMIN_SECRET"))
 	if secret == "" {
 		secret = "remote2026"
-		log.Printf("[Signaling] ADMIN_SECRET não configurado no ambiente. Utilizando chave padrão: %s", secret)
+		log.Printf("[SECURITY WARNING] ADMIN_SECRET não configurado no ambiente. Utilizando chave padrão: %s. Em produção, defina a variável ADMIN_SECRET com uma senha forte!", secret)
+	} else if secret == "remote2026" {
+		log.Printf("[SECURITY WARNING] ADMIN_SECRET configurado com a chave padrão fraca 'remote2026'. Altere para uma senha forte!")
 	}
 
 	logDir := os.Getenv("SIGNALING_DATA_DIR")
@@ -217,6 +379,13 @@ func NewServer() *Server {
 	_ = os.MkdirAll(logDir, 0755)
 	logFilePath := filepath.Join(logDir, "signaling_events.jsonl")
 
+	maxWs := 25
+	if envMax := os.Getenv("MAX_WS_PER_IP"); envMax != "" {
+		if m, err := strconv.Atoi(envMax); err == nil && m > 0 {
+			maxWs = m
+		}
+	}
+
 	s := &Server{
 		peers:           make(map[string]*Peer),
 		startTime:       time.Now(),
@@ -227,6 +396,9 @@ func NewServer() *Server {
 		failedLogins:    make(map[string]*loginAttempt),
 		pendingRequests: make(map[string]*PendingRequest),
 		logFilePath:     logFilePath,
+		ipWsConns:       make(map[string]int),
+		maxWsPerIP:      maxWs,
+		stopCleanup:     make(chan struct{}),
 	}
 
 	// Carrega histórico de logs dos últimos 7 dias gravados em disco
@@ -235,8 +407,30 @@ func NewServer() *Server {
 	// Goroutine de purga automática de logs com mais de 7 dias
 	go s.startRetentionCleaner()
 
+	// Goroutine periódica de limpeza contra vazamento e DoS de memória
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				s.cleanupExpiredRateLimits()
+			case <-s.stopCleanup:
+				return
+			}
+		}
+	}()
+
 	s.addLog("Servidor Cloud Relay inicializado com sucesso. Chave Admin configurada.")
 	return s
+}
+
+func (s *Server) Close() {
+	select {
+	case <-s.stopCleanup:
+	default:
+		close(s.stopCleanup)
+	}
 }
 
 func (s *Server) loadPersistedLogs() {
@@ -393,6 +587,24 @@ func generatePeerID() string {
 }
 
 func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
+	clientIP := getClientIP(r)
+
+	// Proteção contra IP bloqueado por brute force ou ataque prévio
+	if s.isRateLimited(clientIP, "") {
+		rem := s.rateLimitRemaining(clientIP, "")
+		s.addLog("Conexão WebSocket recusada: IP %s bloqueado por rate-limit (resta %v)", clientIP, rem)
+		http.Error(w, fmt.Sprintf("Muitas tentativas incorretas. Aguarde %s.", formatDuration(rem)), http.StatusTooManyRequests)
+		return
+	}
+
+	// Limite de conexões WebSocket simultâneas ativas por IP contra DoS
+	if !s.acquireWSConnection(clientIP) {
+		s.addLog("Conexão WebSocket recusada: limite de conexões simultâneas atingido para IP %s", clientIP)
+		http.Error(w, "Muitas conexões simultâneas a partir deste IP", http.StatusTooManyRequests)
+		return
+	}
+	defer s.releaseWSConnection(clientIP)
+
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		s.addLog("Erro no upgrade de WebSocket: %v", err)
@@ -400,11 +612,14 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
+	// Proteção contra estouro de buffer JSON: limite de 64 KB por mensagem
+	conn.SetReadLimit(64 * 1024)
+
 	peerID := generatePeerID()
 	peer := &Peer{
 		ID:          peerID,
 		IsHost:      false,
-		RemoteAddr:  r.RemoteAddr,
+		RemoteAddr:  clientIP,
 		ConnectedAt: time.Now(),
 		Conn:        conn,
 	}
@@ -591,12 +806,13 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			clientIP := strings.Split(conn.RemoteAddr().String(), ":")[0]
+			clientIP := peer.RemoteAddr
 			if s.isRateLimited(clientIP, msg.TargetID) {
-				s.addLog("Conexão recusada: Rate-limit de tentativas excedido para ID %s (IP %s)", msg.TargetID, clientIP)
+				rem := s.rateLimitRemaining(clientIP, msg.TargetID)
+				s.addLog("Conexão recusada: Rate-limit de tentativas excedido para ID %s (IP %s, resta %v)", msg.TargetID, clientIP, rem)
 				_ = conn.WriteJSON(protocol.SignalingMessage{
 					Action:  protocol.ActionError,
-					Message: "Muitas tentativas com senha incorreta. Aguarde 60 segundos.",
+					Message: fmt.Sprintf("Muitas tentativas com senha incorreta. Aguarde %s para tentar novamente.", formatDuration(rem)),
 				})
 				continue
 			}
@@ -645,9 +861,14 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 					// Senha informada mas incorreta: Rejeição imediata e registro de rate-limit
 					s.recordFailedAttempt(clientIP, msg.TargetID)
 					s.addLog("Tentativa de acesso não autorizada: senha incorreta de %s (%s) para Host %s", peer.Alias, peer.ID, targetPeer.ID)
+					errMsg := "Senha incorreta. Acesso negado ao computador remoto."
+					if s.isRateLimited(clientIP, msg.TargetID) {
+						rem := s.rateLimitRemaining(clientIP, msg.TargetID)
+						errMsg = fmt.Sprintf("Senha incorreta. Muitas tentativas incorretas; aguarde %s para tentar novamente.", formatDuration(rem))
+					}
 					_ = conn.WriteJSON(protocol.SignalingMessage{
 						Action:  protocol.ActionError,
-						Message: "Senha incorreta. Acesso negado ao computador remoto.",
+						Message: errMsg,
 						ID:      msg.TargetID,
 					})
 					continue
@@ -876,6 +1097,19 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleAuth(w http.ResponseWriter, r *http.Request) {
+	clientIP := getClientIP(r)
+
+	// Rate limiting no endpoint de login do cluster contra Brute Force
+	if s.isRateLimited(clientIP, "__cluster_admin__") {
+		rem := s.rateLimitRemaining(clientIP, "__cluster_admin__")
+		s.addLog("Login admin bloqueado por rate-limit para IP %s (resta %v)", clientIP, rem)
+		writeJSON(w, r, http.StatusTooManyRequests, map[string]interface{}{
+			"status":  "rate_limited",
+			"message": fmt.Sprintf("Muitas tentativas incorretas. Aguarde %s para tentar novamente.", formatDuration(rem)),
+		})
+		return
+	}
+
 	var req struct {
 		Key string `json:"key"`
 	}
@@ -885,11 +1119,15 @@ func (s *Server) HandleAuth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if subtle.ConstantTimeCompare([]byte(req.Key), []byte(s.adminKey)) == 1 {
+		s.resetFailedAttempts(clientIP, "__cluster_admin__")
+
+		isSecure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 		http.SetCookie(w, &http.Cookie{
 			Name:     "admin_key",
 			Value:    s.adminKey,
 			Path:     "/",
-			HttpOnly: false,
+			HttpOnly: true,
+			Secure:   isSecure,
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   86400 * 30, // 30 days
 		})
@@ -900,9 +1138,18 @@ func (s *Server) HandleAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.recordFailedAttempt(clientIP, "__cluster_admin__")
+	s.addLog("Tentativa de login admin falhou para IP %s", clientIP)
+
+	errMsg := "Chave de acesso do cluster incorreta."
+	if s.isRateLimited(clientIP, "__cluster_admin__") {
+		rem := s.rateLimitRemaining(clientIP, "__cluster_admin__")
+		errMsg = fmt.Sprintf("Chave incorreta. Muitas tentativas consecutivas; aguarde %s para tentar novamente.", formatDuration(rem))
+	}
+
 	writeJSON(w, r, http.StatusUnauthorized, map[string]interface{}{
 		"status":  "error",
-		"message": "Chave de acesso do cluster incorreta.",
+		"message": errMsg,
 	})
 }
 
@@ -950,7 +1197,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 			if p.Alias != "" {
 				clientControllerMap[p.Alias] = p.ActiveTargetID
 			}
-			hostIP := strings.Split(p.RemoteAddr, ":")[0]
+			hostIP := extractIPFromAddr(p.RemoteAddr)
 			if hostIP != "" {
 				clientControllerMap[hostIP] = p.ActiveTargetID
 			}
@@ -986,7 +1233,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 			status = fmt.Sprintf("Sendo controlado por %s", callerName)
 		} else {
 			// Check if this host is actively controlling another machine
-			hostIP := strings.Split(p.RemoteAddr, ":")[0]
+			hostIP := extractIPFromAddr(p.RemoteAddr)
 			targetID := ""
 			if p.Alias != "" && clientControllerMap[p.Alias] != "" {
 				targetID = clientControllerMap[p.Alias]
