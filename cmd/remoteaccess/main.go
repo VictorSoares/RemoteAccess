@@ -21,6 +21,7 @@ import (
 	"remoteaccess/internal/logger"
 	"remoteaccess/internal/server"
 	"remoteaccess/internal/tray"
+	"remoteaccess/internal/vdisplay"
 )
 
 const version = "2.0.0"
@@ -702,6 +703,11 @@ func main() {
 
 	log.Printf("[Início] RemoteAccess v%s iniciado na porta :%d", version, port)
 	log.Printf("[Início] Seu ID: %s | Privilégio: %s | AutoStart: %v", cfg.Data.ID, adminStatus, cfg.Data.AutoStart)
+	if st := vdisplay.Detect(); st.Headless {
+		log.Printf("[Display] Sem monitor físico utilizável (modo fallback): %s", st)
+	} else {
+		log.Printf("[Display] %s", st)
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
