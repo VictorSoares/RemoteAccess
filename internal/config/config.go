@@ -25,6 +25,9 @@ type AppConfig struct {
 	AutoStart    bool   `json:"auto_start"`
 	SignalingURL string `json:"signaling_url"`
 	SaveLogFile  bool   `json:"save_log_file"`
+	// SessionTimeoutMinutes: inatividade (sem entrada do controlador) após a qual a sessão remota
+	// expira e a senha é exigida novamente. 0 = padrão (15 min); valor negativo = desativado.
+	SessionTimeoutMinutes int `json:"session_timeout_minutes"`
 }
 
 type ConfigManager struct {

@@ -62,6 +62,8 @@ type HostSession struct {
 	lastSentClipText     string
 	autoLockOnClose      bool
 	allowRemoteInput     int32 // 1 = allowed, 0 = paused by host
+	sessionTimeout       time.Duration // inatividade máxima antes de exigir a senha de novo (0 = desativado)
+	timedOut             int32         // 1 = sessão encerrada por timeout de inatividade
 	fpsUpdate    chan int
 	disconnectTimer *time.Timer
 	OnStatus     func(status string, msg string)
@@ -106,6 +108,15 @@ func NewHostSession(clientID string, clientAlias string, fps int, quality int, s
 
 	return sess, nil
 }
+
+// SetSessionTimeout define a inatividade máxima (sem entrada do controlador) antes de a sessão
+// expirar e a senha ser exigida novamente. 0 desativa. Deve ser chamado antes de StartStreaming.
+func (h *HostSession) SetSessionTimeout(d time.Duration) {
+	h.sessionTimeout = d
+}
+
+// SessionTimeoutReason é o código enviado ao navegador quando a sessão expira por inatividade.
+const SessionTimeoutReason = "session_timeout"
 
 // SetAllowRemoteInput toggles whether the host allows remote mouse and keyboard inputs
 func (h *HostSession) SetAllowRemoteInput(allow bool) {
@@ -775,6 +786,18 @@ func (h *HostSession) StartStreaming() {
 					return
 				}
 
+				// Timeout de sessão (qualquer transporte): sem entrada do controlador por muito tempo,
+				// encerra a sessão; o navegador precisará da senha novamente para reconectar.
+				if st := h.sessionTimeout; st > 0 {
+					lastInput := atomic.LoadInt64(&h.lastInputTime)
+					if lastInput > 0 && time.Duration(now-lastInput)*time.Second >= st {
+						log.Printf("[Host] Sessão do cliente (%s) expirou após %v sem atividade. Senha será exigida novamente.", h.ClientID, st)
+						atomic.StoreInt32(&h.timedOut, 1)
+						go h.Close()
+						return
+					}
+				}
+
 				// Only apply inactivity timeout if NOT running on direct P2P DataChannel (to save cloud relay bandwidth)
 				h.mu.Lock()
 				isDirectP2P := (h.videoChannel != nil && h.videoChannel.ReadyState() == pion.DataChannelStateOpen)
@@ -848,10 +871,17 @@ func (h *HostSession) Close() {
 		h.disconnectTimer.Stop()
 		h.disconnectTimer = nil
 	}
+	closeText := "Sessão encerrada pelo Host."
+	closeCode := ""
+	if atomic.LoadInt32(&h.timedOut) == 1 {
+		closeText = "Sessão expirada por inatividade. Informe a senha novamente para reconectar."
+		closeCode = SessionTimeoutReason
+	}
 	if h.inputChannel != nil && h.inputChannel.ReadyState() == pion.DataChannelStateOpen {
 		closeMsg, _ := json.Marshal(protocol.ControlMessage{
-			Type: "close",
-			Text: "Sessão encerrada pelo Host.",
+			Type:    "close",
+			Text:    closeText,
+			Command: closeCode,
 		})
 		_ = h.inputChannel.Send(closeMsg)
 	}
@@ -860,7 +890,8 @@ func (h *HostSession) Close() {
 		h.SendSignal(protocol.SignalingMessage{
 			Action:   protocol.ActionClose,
 			TargetID: h.ClientID,
-			Message:  "Sessão encerrada pelo Host.",
+			Message:  closeText,
+			Status:   closeCode,
 		})
 	}
 	for _, f := range h.activeFiles {

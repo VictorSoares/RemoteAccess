@@ -992,6 +992,7 @@ func (s *LocalServer) handleSignalingMessage(conn *websocket.Conn, msg protocol.
 			if msg.Permissions != nil {
 				sess.SetAllowRemoteInput(msg.Permissions.AllowInput)
 			}
+			sess.SetSessionTimeout(s.Config.SessionTimeout())
 
 			sess.OnChat = func(sender string, text string) {
 				senderName := "Controlador"

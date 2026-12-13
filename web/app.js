@@ -1460,6 +1460,10 @@ function connectSignaling() {
           break;
 
         case 'close':
+          if (msg.status === 'session_timeout') {
+            await handleSessionTimeout(msg.message);
+            break;
+          }
           const closeReason = msg.message || 'A sessão remota foi encerrada.';
           closeViewer();
           await showModalAlert('Sessão Encerrada', closeReason, 'ℹ️');
@@ -1687,6 +1691,8 @@ function setupDataChannels(targetId) {
         if (!isObserverMode && canvas) {
           canvas.style.cursor = currentRemoteCursor;
         }
+      } else if (msg.t === 'close' && msg.cmd === 'session_timeout') {
+        handleSessionTimeout(msg.text);
       } else if (msg.t === 'close' || (msg.t === 'sys_cmd' && msg.cmd === 'close')) {
         closeViewer();
         showModalAlert('Sessão Encerrada', msg.text || 'A sessão remota foi encerrada pelo computador remoto.', 'ℹ️');
@@ -2540,6 +2546,29 @@ async function promptSetDeviceMAC(idx) {
   list[idx].mac = input.trim().toUpperCase();
   localStorage.setItem('ra_saved_devices', JSON.stringify(list));
   loadRecentConnections();
+}
+
+// Sessão expirada por inatividade (decidido pelo host): encerra o viewer, apaga a senha salva
+// deste computador e limpa o campo, para que a senha seja exigida novamente ao reconectar.
+async function handleSessionTimeout(text) {
+  // Idempotente: o aviso chega pelo DataChannel e pelo signaling; só o primeiro age.
+  if (!isConnected && viewerContainer.style.display === 'none') return;
+  const expiredId = currentTargetId;
+  closeViewer();
+  clearSavedPassword(expiredId);
+  const pwdInput = document.getElementById('target-pwd');
+  if (pwdInput) pwdInput.value = '';
+  await showModalAlert('Sessão Expirada', text || 'Sessão expirada por inatividade. Informe a senha novamente para reconectar.', '🔒');
+}
+
+function clearSavedPassword(id) {
+  if (!id) return;
+  try {
+    const list = JSON.parse(localStorage.getItem('ra_saved_devices') || '[]');
+    list.forEach((item) => { if (item.id === id) item.password = ''; });
+    localStorage.setItem('ra_saved_devices', JSON.stringify(list));
+    loadRecentConnections();
+  } catch (e) {}
 }
 
 function removeRecentConnection(idx) {
