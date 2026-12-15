@@ -199,3 +199,51 @@ func TestInteractiveConnectionAcceptance(t *testing.T) {
 	}
 	srv.pendingMu.Unlock()
 }
+
+func TestSessionAndElevationEndpointsRequireCSRFToken(t *testing.T) {
+	srv, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	endpoints := []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{"/api/host-toggle-control", srv.handleHostToggleControl},
+		{"/api/kick-session", srv.handleKickSession},
+		{"/api/elevate", srv.handleElevate},
+		{"/api/elevate-revoke", srv.handleElevateRevoke},
+	}
+
+	for _, ep := range endpoints {
+		req := httptest.NewRequest("POST", ep.path, nil)
+		w := httptest.NewRecorder()
+		ep.handler(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s without token: expected 403, got %d", ep.path, w.Code)
+		}
+	}
+
+	// Valid token on /api/elevate-revoke succeeds cleanly
+	req := httptest.NewRequest("POST", "/api/elevate-revoke", nil)
+	req.Header.Set("X-Local-Token", srv.sessionToken)
+	w := httptest.NewRecorder()
+	srv.handleElevateRevoke(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("/api/elevate-revoke with valid token: expected 200, got %d", w.Code)
+	}
+
+	// /api/system-info includes elevation status
+	req = httptest.NewRequest("GET", "/api/system-info", nil)
+	w = httptest.NewRecorder()
+	srv.handleSystemInfo(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/api/system-info expected 200, got %d", w.Code)
+	}
+	var sysInfo map[string]interface{}
+	if err := json.NewDecoder(w.Body).Decode(&sysInfo); err != nil {
+		t.Fatalf("failed to decode /api/system-info: %v", err)
+	}
+	if _, ok := sysInfo["elevation"]; !ok {
+		t.Errorf("expected elevation field in /api/system-info response")
+	}
+}

@@ -35,9 +35,11 @@ func InitLogger(enableFileLogging bool) *MemoryLogWriter {
 }
 
 func (m *MemoryLogWriter) enableFile() {
-	appData := os.Getenv("APPDATA")
 	var logFilePath string
-	if appData != "" {
+	if envDir := os.Getenv("REMOTEACCESS_CONFIG_DIR"); envDir != "" {
+		_ = os.MkdirAll(envDir, 0700)
+		logFilePath = filepath.Join(envDir, "remoteaccess.log")
+	} else if appData := os.Getenv("APPDATA"); appData != "" {
 		dir := filepath.Join(appData, "RemoteAccess")
 		_ = os.MkdirAll(dir, 0755)
 		logFilePath = filepath.Join(dir, "remoteaccess.log")
@@ -45,7 +47,7 @@ func (m *MemoryLogWriter) enableFile() {
 		logFilePath = "remoteaccess.log"
 	}
 
-	f, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err == nil {
 		m.file = f
 	}

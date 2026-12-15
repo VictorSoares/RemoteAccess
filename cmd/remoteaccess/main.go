@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -15,236 +14,50 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"remoteaccess/internal/config"
+	"remoteaccess/internal/elevation"
 	"remoteaccess/internal/logger"
 	"remoteaccess/internal/server"
+	"remoteaccess/internal/service"
 	"remoteaccess/internal/tray"
 	"remoteaccess/internal/vdisplay"
 )
 
 const version = "2.0.0"
 
-var (
-	kernel32                       = syscall.NewLazyDLL("kernel32.dll")
-	procCreateMutex                = kernel32.NewProc("CreateMutexW")
-	procCloseHandle                = kernel32.NewProc("CloseHandle")
-	procCreateToolhelp32Snapshot   = kernel32.NewProc("CreateToolhelp32Snapshot")
-	procProcess32FirstW            = kernel32.NewProc("Process32FirstW")
-	procProcess32NextW             = kernel32.NewProc("Process32NextW")
-	procOpenProcess                = kernel32.NewProc("OpenProcess")
-	procTerminateProcess           = kernel32.NewProc("TerminateProcess")
-	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
+var shutdownMu sync.Mutex
 
-	user32                       = syscall.NewLazyDLL("user32.dll")
-	procEnumWindows              = user32.NewProc("EnumWindows")
-	procGetWindowTextW           = user32.NewProc("GetWindowTextW")
-	procGetClassNameW            = user32.NewProc("GetClassNameW")
-	procShowWindow               = user32.NewProc("ShowWindow")
-	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
-	procIsWindow                 = user32.NewProc("IsWindow")
-	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
-	procIsIconic                 = user32.NewProc("IsIconic")
-	procIsZoomed                 = user32.NewProc("IsZoomed")
-	procGetWindowRect            = user32.NewProc("GetWindowRect")
-	procSetWindowPos             = user32.NewProc("SetWindowPos")
-	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
+func runUserTrayCompanion(port int, openWindow bool) {
+	cfg := config.LoadConfig()
+	url := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	advapi32                                                 = syscall.NewLazyDLL("advapi32.dll")
-	procConvertStringSecurityDescriptorToSecurityDescriptorW = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
-	procLocalFree                                            = kernel32.NewProc("LocalFree")
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
-	shell32                                     = syscall.NewLazyDLL("shell32.dll")
-	procExtractIconExW                          = shell32.NewProc("ExtractIconExW")
-	procSetCurrentProcessExplicitAppUserModelID = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
-	procSendMessageW                            = user32.NewProc("SendMessageW")
-
-	appMutex uintptr
-)
-
-const (
-	wmSetIcon = 0x0080
-	iconSmall = 0
-	iconBig   = 1
-)
-
-type securityAttributes struct {
-	nLength              uint32
-	lpSecurityDescriptor uintptr
-	bInheritHandle       int32
-}
-
-func getEveryoneSecurityAttributes() (*securityAttributes, uintptr) {
-	if runtime.GOOS != "windows" {
-		return nil, 0
-	}
-	// "D:(A;;GA;;;WD)" = DACL with Generic All granted to Everyone (World)
-	// Ensures mutex can be accessed across both Medium and High integrity (UAC) processes
-	sddl, _ := syscall.UTF16PtrFromString("D:(A;;GA;;;WD)")
-	var pSD uintptr
-	ret, _, _ := procConvertStringSecurityDescriptorToSecurityDescriptorW.Call(
-		uintptr(unsafe.Pointer(sddl)),
-		1, // SDDL_REVISION_1
-		uintptr(unsafe.Pointer(&pSD)),
-		0,
-	)
-	if ret != 0 && pSD != 0 {
-		sa := &securityAttributes{
-			nLength:              uint32(unsafe.Sizeof(securityAttributes{})),
-			lpSecurityDescriptor: pSD,
-			bInheritHandle:       0,
+	var trayMgr *tray.TrayManager
+	trayMgr = tray.StartTray(cfg.Data.ID, true, func() {
+		runNativeAppWindow(url)
+	}, nil, func() {
+		killActiveAppWindow()
+		if trayMgr != nil {
+			trayMgr.Remove()
 		}
-		return sa, pSD
-	}
-	return nil, 0
-}
-
-type processEntry32W struct {
-	dwSize              uint32
-	cntUsage            uint32
-	th32ProcessID       uint32
-	th32DefaultHeapID   uintptr
-	th32ModuleID        uint32
-	cntThreads          uint32
-	th32ParentProcessID uint32
-	pcPriClassBase      int32
-	dwFlags             uint32
-	szExeFile           [260]uint16
-}
-
-func sweepExistingInstances(currentPID int, forceTakeover bool) {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	// TH32CS_SNAPPROCESS = 0x00000002
-	hSnap, _, _ := procCreateToolhelp32Snapshot.Call(2, 0)
-	if hSnap == 0 || hSnap == uintptr(syscall.InvalidHandle) {
-		return
-	}
-	defer procCloseHandle.Call(hSnap)
-
-	currentExe, _ := os.Executable()
-	currentBase := filepath.Base(currentExe)
-
-	var entry processEntry32W
-	entry.dwSize = uint32(unsafe.Sizeof(entry))
-
-	ret, _, _ := procProcess32FirstW.Call(hSnap, uintptr(unsafe.Pointer(&entry)))
-	var targetPIDs []uint32
-
-	for ret != 0 {
-		pid := entry.th32ProcessID
-		if int(pid) != currentPID && pid > 4 {
-			exeName := syscall.UTF16ToString(entry.szExeFile[:])
-			isMatch := strings.EqualFold(exeName, "RemoteAccess.exe") ||
-				(currentBase != "" && strings.EqualFold(exeName, currentBase)) ||
-				(strings.HasSuffix(strings.ToLower(exeName), ".exe") && strings.Contains(strings.ToLower(exeName), "remoteaccess"))
-			if isMatch {
-				targetPIDs = append(targetPIDs, pid)
-			}
+		releaseUserTrayLock()
+		os.Exit(0)
+	})
+	defer func() {
+		if trayMgr != nil {
+			trayMgr.Remove()
 		}
-		ret, _, _ = procProcess32NextW.Call(hSnap, uintptr(unsafe.Pointer(&entry)))
+		releaseUserTrayLock()
+	}()
+
+	if openWindow {
+		runNativeAppWindow(url)
 	}
 
-	if len(targetPIDs) == 0 {
-		return
-	}
-
-	log.Printf("[Instâncias] Detectadas %d instâncias anteriores de RemoteAccess (PIDs: %v)", len(targetPIDs), targetPIDs)
-
-	if forceTakeover {
-		// 1. Tentar encerramento gracioso via HTTP se porta estiver aberta
-		client := &http.Client{Timeout: 300 * time.Millisecond}
-		for port := 8080; port < 8090; port++ {
-			resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/app-terminate", port))
-			if err == nil && resp != nil {
-				_ = resp.Body.Close()
-			}
-		}
-		time.Sleep(300 * time.Millisecond)
-
-		// 2. Encerrar qualquer processo restante (PROCESS_TERMINATE = 0x0001)
-		for _, pid := range targetPIDs {
-			hProc, _, _ := procOpenProcess.Call(0x0001, 0, uintptr(pid))
-			if hProc != 0 {
-				procTerminateProcess.Call(hProc, 0)
-				procCloseHandle.Call(hProc)
-				log.Printf("[Instâncias] Processo anterior PID %d finalizado para takeover.", pid)
-			}
-		}
-		time.Sleep(200 * time.Millisecond)
-
-		profileDir := filepath.Join(os.TempDir(), "RemoteAccess_WebProfile")
-		cleanupStaleEdgeProfile(profileDir)
-	}
-}
-
-func syncProgramFilesExe() {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	progFiles := os.Getenv("ProgramFiles")
-	if progFiles == "" {
-		progFiles = `C:\Program Files`
-	}
-	targetDir := filepath.Join(progFiles, "RemoteAccess")
-	targetExe := filepath.Join(targetDir, "RemoteAccess.exe")
-	currentExe, err := os.Executable()
-	if err != nil {
-		return
-	}
-	if strings.EqualFold(filepath.Clean(currentExe), filepath.Clean(targetExe)) {
-		return
-	}
-	if _, err := os.Stat(targetDir); err == nil {
-		data, err := os.ReadFile(currentExe)
-		if err == nil && len(data) > 0 {
-			_ = os.WriteFile(targetExe, data, 0755)
-			log.Printf("[Instalação] Executável em %s sincronizado automaticamente.", targetExe)
-		}
-	}
-}
-
-func acquireSingleInstanceLock(maxWait time.Duration) bool {
-	if runtime.GOOS != "windows" {
-		return true
-	}
-	name, _ := syscall.UTF16PtrFromString("Local\\RemoteAccess_SingleInstance_Mutex")
-	deadline := time.Now().Add(maxWait)
-
-	sa, pSD := getEveryoneSecurityAttributes()
-	if pSD != 0 {
-		defer procLocalFree.Call(pSD)
-	}
-
-	var saPtr uintptr
-	if sa != nil {
-		saPtr = uintptr(unsafe.Pointer(sa))
-	}
-
-	for {
-		hMutex, _, err := procCreateMutex.Call(saPtr, 1, uintptr(unsafe.Pointer(name)))
-		if hMutex != 0 {
-			if err == syscall.ERROR_ALREADY_EXISTS {
-				procCloseHandle.Call(hMutex)
-			} else {
-				appMutex = hMutex
-				return true
-			}
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-}
-
-func releaseSingleInstanceLock() {
-	if appMutex != 0 {
-		procCloseHandle.Call(appMutex)
-		appMutex = 0
-	}
+	<-stop
 }
 
 func findRunningLocalPort() int {
@@ -258,157 +71,28 @@ func findRunningLocalPort() int {
 	return 8080
 }
 
-var windowSizeGuardOnce sync.Once
-
-// isRemoteAccessAppWindow determines whether an HWND belongs to the actual
-// RemoteAccess Edge App desktop window, strictly excluding IDEs, code editors,
-// and background workers.
-func isRemoteAccessAppWindow(hwnd uintptr) bool {
-	if runtime.GOOS != "windows" {
-		return false
-	}
-	r, _, _ := procIsWindow.Call(hwnd)
-	if r == 0 {
-		return false
-	}
-
-	var clsBuf [256]uint16
-	procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&clsBuf[0])), 256)
-	cls := syscall.UTF16ToString(clsBuf[:])
-	if cls != "Chrome_WidgetWin_1" {
-		return false
-	}
-
-	var buf [256]uint16
-	procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), 256)
-	title := syscall.UTF16ToString(buf[:])
-	titleLower := strings.ToLower(title)
-
-	// Strictly exclude any development environments, editors, and messaging windows
-	for _, forbidden := range []string{
-		"antigravity", "visual studio", "code", "cursor", "obsidian",
-		"bate-papo", "chat", "discord", "slack", "teams",
-	} {
-		if strings.Contains(titleLower, forbidden) {
-			return false
-		}
-	}
-
-	// Title must strictly match RemoteAccess desktop app (or local loopback IP), never a regular browser tab
-	if !strings.EqualFold(title, "RemoteAccess") && !strings.HasPrefix(title, "RemoteAccess - http") && !strings.Contains(title, "127.0.0.1") {
-		return false
-	}
-	if strings.Contains(titleLower, "google chrome") || strings.Contains(titleLower, "microsoft edge") {
-		return false
-	}
-
-	// Verify owning process is STRICTLY msedge.exe (never chrome.exe or general browsers)
-	var pid uint32
-	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	if pid == 0 {
-		return false
-	}
-
-	hProc, _, _ := procOpenProcess.Call(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, 0, uintptr(pid))
-	if hProc != 0 {
-		defer procCloseHandle.Call(hProc)
-		var imgBuf [512]uint16
-		size := uint32(len(imgBuf))
-		rImg, _, _ := procQueryFullProcessImageNameW.Call(hProc, 0, uintptr(unsafe.Pointer(&imgBuf[0])), uintptr(unsafe.Pointer(&size)))
-		if rImg != 0 {
-			exePath := syscall.UTF16ToString(imgBuf[:size])
-			exeName := strings.ToLower(filepath.Base(exePath))
-			if exeName != "msedge.exe" {
-				return false
+func waitForRunningLocalPort(timeout time.Duration) int {
+	deadline := time.Now().Add(timeout)
+	client := &http.Client{Timeout: 120 * time.Millisecond}
+	for time.Now().Before(deadline) {
+		for port := 8080; port < 8095; port++ {
+			resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/host-info", port))
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return port
+				}
 			}
 		}
+		time.Sleep(150 * time.Millisecond)
 	}
-
-	return true
-}
-
-// bringWindowToFront searches for an existing RemoteAccess window and restores/focuses it.
-func bringWindowToFront() bool {
-	if runtime.GOOS != "windows" {
-		return false
-	}
-
-	var targetHWND uintptr
-	cb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
-		// Window must be physically visible or minimized (iconic), not a dead background worker
-		vis, _, _ := procIsWindowVisible.Call(hwnd)
-		min, _, _ := procIsIconic.Call(hwnd)
-		if vis == 0 && min == 0 {
-			return 1
-		}
-
-		if isRemoteAccessAppWindow(hwnd) {
-			targetHWND = hwnd
-			return 0 // found target window
-		}
-		return 1
-	})
-	procEnumWindows.Call(cb, 0)
-
-	if targetHWND != 0 {
-		// SW_RESTORE = 9: activates and restores window if minimized
-		procShowWindow.Call(targetHWND, 9)
-		procSetForegroundWindow.Call(targetHWND)
-		log.Println("[Janela] Janela ativa encontrada e restaurada para primeiro plano.")
-		return true
-	}
-	return false
-}
-
-// cleanupStaleEdgeProfile ensures no stale lock files or lingering headless Edge processes
-// prevent Edge from launching cleanly.
-func cleanupStaleEdgeProfile(profileDir string) {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	// Always terminate any lingering Edge processes tied to RemoteAccess_WebProfile
-	psCmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-		`Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedge.exe' -and $_.CommandLine -like '*RemoteAccess_WebProfile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-	)
-	psCmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
-	}
-	_ = psCmd.Run()
-
-	lockFiles := []string{
-		filepath.Join(profileDir, "SingletonLock"),
-		filepath.Join(profileDir, "SingletonCookie"),
-		filepath.Join(profileDir, "SingletonSocket"),
-		filepath.Join(profileDir, "lockfile"),
-	}
-	for _, f := range lockFiles {
-		_ = os.Remove(f)
-	}
-}
-
-var (
-	appWindowCmd   *exec.Cmd
-	appWindowCmdMu sync.Mutex
-)
-
-// killActiveAppWindow terminates the dedicated Edge App desktop window and processes.
-func killActiveAppWindow() {
-	appWindowCmdMu.Lock()
-	if appWindowCmd != nil && appWindowCmd.Process != nil {
-		pid := appWindowCmd.Process.Pid
-		_ = exec.Command("taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", pid)).Run()
-		appWindowCmd = nil
-	}
-	appWindowCmdMu.Unlock()
-
-	profileDir := filepath.Join(os.TempDir(), "RemoteAccess_WebProfile")
-	cleanupStaleEdgeProfile(profileDir)
+	return findRunningLocalPort()
 }
 
 // terminateAppSession performs complete, graceful and guaranteed process termination.
 func terminateAppSession(srv *server.LocalServer) {
 	log.Println("[RemoteAccess] Encerrando instância e liberando recursos...")
+	elevation.RevokeElevation()
 	killActiveAppWindow()
 	releaseSingleInstanceLock()
 
@@ -427,166 +111,35 @@ func terminateAppSession(srv *server.LocalServer) {
 	os.Exit(0)
 }
 
-// startWindowSizeGuard enforces a rigid native minimum window size (540x580)
-// on the application window so the user physically cannot shrink it below the threshold.
-func startWindowSizeGuard() {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	windowSizeGuardOnce.Do(func() {
-		type rect struct {
-			left, top, right, bottom int32
-		}
-
-		go func() {
-			ticker := time.NewTicker(40 * time.Millisecond) // 25Hz physical clamp
-			defer ticker.Stop()
-
-			isVis := func(h uintptr) bool {
-				r, _, _ := procIsWindowVisible.Call(h)
-				return r != 0
-			}
-
-			var targetHWND uintptr
-			var iconApplied bool
-			// Allocate callback ONCE outside the loop to avoid exhausting Go runtime callback table
-			findCb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
-				if !isVis(hwnd) {
-					return 1
-				}
-				if isRemoteAccessAppWindow(hwnd) {
-					targetHWND = hwnd
-					return 0 // found, stop enumerating
-				}
-				return 1
-			})
-
-			for range ticker.C {
-				if targetHWND == 0 || !isVis(targetHWND) {
-					targetHWND = 0
-					iconApplied = false
-					procEnumWindows.Call(findCb, 0)
-				}
-
-				if targetHWND != 0 {
-					if !iconApplied {
-						iconApplied = true
-						go func(h uintptr) {
-							exePath, err := os.Executable()
-							if err == nil {
-								exeUtf16, _ := syscall.UTF16PtrFromString(exePath)
-								var hLarge, hSmall uintptr
-								procExtractIconExW.Call(uintptr(unsafe.Pointer(exeUtf16)), 0, uintptr(unsafe.Pointer(&hLarge)), uintptr(unsafe.Pointer(&hSmall)), 1)
-								if hLarge != 0 {
-									procSendMessageW.Call(h, wmSetIcon, iconBig, hLarge)
-								}
-								if hSmall != 0 {
-									procSendMessageW.Call(h, wmSetIcon, iconSmall, hSmall)
-								}
-							}
-						}(targetHWND)
-					}
-
-					isMin, _, _ := procIsIconic.Call(targetHWND)
-					if isMin != 0 {
-						continue
-					}
-					isMax, _, _ := procIsZoomed.Call(targetHWND)
-					if isMax != 0 {
-						continue
-					}
-
-					var r rect
-					ret, _, _ := procGetWindowRect.Call(targetHWND, uintptr(unsafe.Pointer(&r)))
-					if ret != 0 {
-						w := r.right - r.left
-						h := r.bottom - r.top
-						// Lock to crisp fixed resolution (960x720) when not maximized
-						if w != 960 || h != 720 {
-							// SWP_NOMOVE (0x0002) | SWP_NOZORDER (0x0004) | SWP_NOACTIVATE (0x0010)
-							procSetWindowPos.Call(targetHWND, 0, 0, 0, 960, 720, 0x0002|0x0004|0x0010)
-						}
-					}
-				}
-			}
-		}()
-	})
-}
-
-// runNativeAppWindow opens the standalone desktop app window (Edge App mode or browser fallback)
-func runNativeAppWindow(url string) {
-	if runtime.GOOS == "windows" {
-		if bringWindowToFront() {
-			return
-		}
-
-		edgePaths := []string{
-			os.Getenv("ProgramFiles(x86)") + `\Microsoft\Edge\Application\msedge.exe`,
-			os.Getenv("ProgramFiles") + `\Microsoft\Edge\Application\msedge.exe`,
-			os.Getenv("LocalAppData") + `\Microsoft\Edge\Application\msedge.exe`,
-			`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
-			`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
-		}
-
-		profileDir := filepath.Join(os.TempDir(), "RemoteAccess_WebProfile")
-		_ = os.MkdirAll(profileDir, 0755)
-		cleanupStaleEdgeProfile(profileDir)
-
-		for _, edgePath := range edgePaths {
-			if _, err := os.Stat(edgePath); err == nil {
-				cmd := exec.Command(edgePath,
-					fmt.Sprintf("--app=%s", url),
-					fmt.Sprintf("--user-data-dir=%s", profileDir),
-					"--app-id=RemoteAccess.Portable",
-					"--window-size=960,720",
-					"--new-window",
-					"--no-first-run",
-					"--no-default-browser-check",
-					"--disable-background-mode",
-					"--disable-background-networking",
-					"--disable-component-update",
-					"--disable-sync",
-				)
-				if err := cmd.Start(); err == nil {
-					appWindowCmdMu.Lock()
-					appWindowCmd = cmd
-					appWindowCmdMu.Unlock()
-					log.Printf("[Janela] Janela desktop nativa iniciada via Edge (%s)", edgePath)
-					startWindowSizeGuard()
-					return
-				}
-			}
-		}
-
-		// Fallback: standard browser
-		log.Println("[Janela] Edge não encontrado diretamente, abrindo navegador padrão...")
-		shell32 := syscall.NewLazyDLL("shell32.dll")
-		procShellExecute := shell32.NewProc("ShellExecuteW")
-		verb, _ := syscall.UTF16PtrFromString("open")
-		targetURL, _ := syscall.UTF16PtrFromString(url)
-		procShellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(targetURL)), 0, 0, 1) // 1 = SW_SHOWNORMAL
-		startWindowSizeGuard()
-		return
-	}
-
-	if runtime.GOOS == "darwin" {
-		cmd := exec.Command("open", "-W", url)
-		_ = cmd.Start()
-	} else {
-		cmd := exec.Command("xdg-open", url)
-		_ = cmd.Start()
-	}
-}
-
 func findAvailablePort(startPort int) int {
 	for port := startPort; port < startPort+100; port++ {
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			_ = ln.Close()
 			return port
 		}
 	}
 	return startPort
+}
+
+func isLoopbackPortAvailable(port int) bool {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+func resolveConfigDirOverride(flagDir string) string {
+	if d := strings.TrimSpace(flagDir); d != "" {
+		return d
+	}
+	return strings.TrimSpace(os.Getenv("REMOTEACCESS_CONFIG_DIR"))
+}
+
+func shouldPerformTakeover(isolated bool) bool {
+	return !isolated
 }
 
 func main() {
@@ -599,13 +152,119 @@ func main() {
 	silentFlag := flag.Bool("silent", false, "Modo silencioso (sem caixas de diálogo)")
 	elevateFlag := flag.Bool("elevate", false, "Reiniciar como Administrador")
 	defaultPwd := flag.String("password", "", "Definir senha padrao")
+	serviceFlag := flag.Bool("service", false, "Executar no modo Windows Service (gerenciado pelo SCM)")
+	serviceInstallFlag := flag.Bool("service-install", false, "Instalar o RemoteAccessService no Windows SCM")
+	serviceUninstallFlag := flag.Bool("service-uninstall", false, "Desinstalar o RemoteAccessService do Windows SCM")
+	serviceStartFlag := flag.Bool("service-start", false, "Iniciar o RemoteAccessService")
+	serviceStopFlag := flag.Bool("service-stop", false, "Parar o RemoteAccessService")
+	serviceStatusFlag := flag.Bool("service-status", false, "Consultar status do RemoteAccessService")
+	sessionWorkerFlag := flag.Bool("session-worker", false, "Executar como worker de sessão interativa lançado pelo serviço")
+	sessionIDFlag := flag.Int("session-id", -1, "ID da sessão do Windows atendida pelo worker")
+	trayOnlyFlag := flag.Bool("tray-only", false, "Executar apenas o ícone da bandeja no contexto do usuário")
+	adminHelperFlag := flag.Bool("admin-helper", false, "Executar como helper administrativo temporário (uso interno via pkexec)")
+	adminSocketFlag := flag.String("socket", "", "Caminho do socket Unix para o helper administrativo")
+	adminPeerUIDFlag := flag.Int("peer-uid", -1, "UID autorizado a se conectar ao helper administrativo")
+	adminTTLFlag := flag.Duration("ttl", elevation.DefaultLeaseTTL, "Tempo máximo de vida do helper administrativo")
+	isolatedFlag := flag.Bool("isolated", false, "Executar instância isolada (não encerra outras instâncias e exige diretório de configuração próprio)")
+	configDirFlag := flag.String("config-dir", "", "Diretório explícito de configuração e logs (equivalente a REMOTEACCESS_CONFIG_DIR)")
 	flag.Parse()
 
-	if runtime.GOOS == "windows" {
-		if procSetCurrentProcessExplicitAppUserModelID.Find() == nil {
-			appID, _ := syscall.UTF16PtrFromString("RemoteAccess.Portable")
-			procSetCurrentProcessExplicitAppUserModelID.Call(uintptr(unsafe.Pointer(appID)))
+	if *configDirFlag != "" {
+		_ = os.Setenv("REMOTEACCESS_CONFIG_DIR", *configDirFlag)
+	}
+
+	if *isolatedFlag {
+		if resolveConfigDirOverride(*configDirFlag) == "" {
+			log.Fatalf("[Isolamento] Modo -isolated exige -config-dir ou REMOTEACCESS_CONFIG_DIR para não compartilhar config/ID com a instância ativa.")
 		}
+		if *installFlag || *uninstallFlag || *autostart || *serviceInstallFlag || *serviceUninstallFlag || *serviceStartFlag || *serviceStopFlag {
+			log.Fatalf("[Isolamento] Modo -isolated não permite alterar instalação, autostart ou serviços do sistema.")
+		}
+	}
+
+	if *adminHelperFlag {
+		if err := elevation.RunHelperServer(*adminSocketFlag, *adminPeerUIDFlag, *adminTTLFlag); err != nil {
+			log.Fatalf("[AdminHelper] Falha ao executar helper administrativo: %v", err)
+		}
+		os.Exit(0)
+	}
+
+	setWindowsAppUserModelID()
+
+	// -1a. Modo Serviço Windows (iniciado pelo SCM)
+	if *serviceFlag || service.IsWindowsService() {
+		if err := service.RunService(); err != nil {
+			log.Fatalf("[Serviço] Falha crítica ao executar serviço: %v", err)
+		}
+		os.Exit(0)
+	}
+
+	// -1b. Comandos de Gerenciamento do Serviço Windows via CLI
+	if *serviceInstallFlag {
+		if !config.IsAdmin() {
+			if err := config.ElevateSelf("-service-install"); err != nil {
+				log.Fatalf("[Serviço] Falha ao solicitar elevação para instalar serviço: %v", err)
+			}
+			os.Exit(0)
+		}
+		exePath, _ := os.Executable()
+		if err := service.InstallService(exePath); err != nil {
+			log.Fatalf("[Serviço] Erro ao instalar serviço: %v", err)
+		}
+		_ = service.StartService()
+		log.Println("[Serviço] RemoteAccessService instalado e iniciado com sucesso no Windows!")
+		os.Exit(0)
+	}
+
+	if *serviceUninstallFlag {
+		if !config.IsAdmin() {
+			if err := config.ElevateSelf("-service-uninstall"); err != nil {
+				log.Fatalf("[Serviço] Falha ao solicitar elevação para desinstalar serviço: %v", err)
+			}
+			os.Exit(0)
+		}
+		if err := service.UninstallService(); err != nil {
+			log.Fatalf("[Serviço] Erro ao desinstalar serviço: %v", err)
+		}
+		log.Println("[Serviço] RemoteAccessService desinstalado com sucesso do Windows!")
+		os.Exit(0)
+	}
+
+	if *serviceStartFlag {
+		if !config.IsAdmin() {
+			if err := config.ElevateSelf("-service-start"); err != nil {
+				log.Fatalf("[Serviço] Falha ao solicitar elevação: %v", err)
+			}
+			os.Exit(0)
+		}
+		if err := service.StartService(); err != nil {
+			log.Fatalf("[Serviço] Erro ao iniciar serviço: %v", err)
+		}
+		log.Println("[Serviço] RemoteAccessService iniciado com sucesso!")
+		os.Exit(0)
+	}
+
+	if *serviceStopFlag {
+		if !config.IsAdmin() {
+			if err := config.ElevateSelf("-service-stop"); err != nil {
+				log.Fatalf("[Serviço] Falha ao solicitar elevação: %v", err)
+			}
+			os.Exit(0)
+		}
+		if err := service.StopService(); err != nil {
+			log.Fatalf("[Serviço] Erro ao parar serviço: %v", err)
+		}
+		log.Println("[Serviço] RemoteAccessService parado com sucesso!")
+		os.Exit(0)
+	}
+
+	if *serviceStatusFlag {
+		st, err := service.QueryStatus()
+		if err != nil {
+			log.Fatalf("[Serviço] Erro ao consultar status do serviço: %v", err)
+		}
+		log.Printf("[Serviço] Status do %s: %s", service.ServiceName, st)
+		os.Exit(0)
 	}
 
 	// 0a. Estágio 2 interno da desinstalação
@@ -636,14 +295,21 @@ func main() {
 		if err := cfg.InstallAsAdmin(); err != nil {
 			log.Fatalf("[Instalação] Erro ao instalar: %v", err)
 		}
-		log.Println("[Instalação] RemoteAccess instalado com sucesso em Program Files com privilégios elevados!")
+		progFiles := os.Getenv("ProgramFiles")
+		if progFiles == "" {
+			progFiles = `C:\Program Files`
+		}
+		targetExe := filepath.Join(progFiles, "RemoteAccess", "RemoteAccess.exe")
+		if err := service.InstallService(targetExe); err != nil {
+			log.Printf("[Instalação] Aviso ao registrar serviço (pode já existir): %v", err)
+		}
+		if err := service.StartService(); err != nil {
+			log.Printf("[Instalação] Aviso ao iniciar serviço: %v", err)
+		}
+		log.Println("[Instalação] RemoteAccess instalado com sucesso em Program Files com Serviço SYSTEM!")
 		if !*noBrowser {
-			progFiles := os.Getenv("ProgramFiles")
-			if progFiles == "" {
-				progFiles = `C:\Program Files`
-			}
-			targetExe := filepath.Join(progFiles, "RemoteAccess", "RemoteAccess.exe")
-			_ = exec.Command(targetExe).Start()
+			activePort := waitForRunningLocalPort(5 * time.Second)
+			runNativeAppWindow(fmt.Sprintf("http://127.0.0.1:%d", activePort))
 		}
 		os.Exit(0)
 	}
@@ -656,22 +322,50 @@ func main() {
 		}
 	}
 
-	// 3. Varredura ativa e takeover de instâncias anteriores:
-	// Encerra qualquer processo anterior do RemoteAccess para que a nova execução assuma o controle limpo.
-	isElevated := config.IsAdmin()
-	sweepExistingInstances(os.Getpid(), true)
-
-	// Acquire single-instance lock with retry
-	maxWait := 1500 * time.Millisecond
-	if *elevateFlag || isElevated {
-		maxWait = 3 * time.Second
+	// 2a. Modo bandeja leve no contexto do usuário (acompanha o serviço SYSTEM)
+	if *trayOnlyFlag && runtime.GOOS == "windows" {
+		if !acquireUserTrayLock() {
+			os.Exit(0)
+		}
+		activePort := waitForRunningLocalPort(5 * time.Second)
+		runUserTrayCompanion(activePort, !*noBrowser)
+		os.Exit(0)
 	}
 
-	if !acquireSingleInstanceLock(maxWait) {
-		sweepExistingInstances(os.Getpid(), true)
-		if !acquireSingleInstanceLock(1 * time.Second) {
-			log.Println("[Instâncias] Assumindo execução como instância primária do sistema.")
+	// 2b. Se o Serviço Windows já estiver rodando, não matar o worker SYSTEM: abrir UI e manter bandeja do usuário
+	if !*isolatedFlag && !*sessionWorkerFlag && runtime.GOOS == "windows" {
+		if st, err := service.QueryStatus(); err == nil && st == "Running" {
+			log.Println("[Serviço] RemoteAccessService já está ativo em modo SYSTEM. Conectando UI ao worker...")
+			activePort := waitForRunningLocalPort(3 * time.Second)
+			if acquireUserTrayLock() {
+				runUserTrayCompanion(activePort, !*noBrowser)
+			} else if !*noBrowser {
+				runNativeAppWindow(fmt.Sprintf("http://127.0.0.1:%d", activePort))
+			}
+			os.Exit(0)
 		}
+	}
+
+	// 3. Varredura ativa e takeover de instâncias anteriores (desativado em modo -isolated):
+	// Em execução normal, encerra instâncias anteriores para assumir o controle limpo.
+	isElevated := config.IsAdmin()
+	if shouldPerformTakeover(*isolatedFlag) {
+		sweepExistingInstances(os.Getpid(), true)
+
+		// Acquire single-instance lock with retry
+		maxWait := 1500 * time.Millisecond
+		if *elevateFlag || isElevated {
+			maxWait = 3 * time.Second
+		}
+
+		if !acquireSingleInstanceLock(maxWait) {
+			sweepExistingInstances(os.Getpid(), true)
+			if !acquireSingleInstanceLock(1 * time.Second) {
+				log.Println("[Instâncias] Assumindo execução como instância primária do sistema.")
+			}
+		}
+	} else {
+		log.Printf("[Isolamento] Instância isolada iniciada (takeover desativado; config: %s).", resolveConfigDirOverride(*configDirFlag))
 	}
 
 	if isElevated {
@@ -691,13 +385,23 @@ func main() {
 		_ = cfg.SetAutoStart(true)
 	}
 
-	port := findAvailablePort(*portFlag)
+	var port int
+	if *isolatedFlag {
+		if !isLoopbackPortAvailable(*portFlag) {
+			log.Fatalf("[Isolamento] Porta 127.0.0.1:%d já está em uso; informe outra porta com -port.", *portFlag)
+		}
+		port = *portFlag
+	} else {
+		port = findAvailablePort(*portFlag)
+	}
 	srv := server.NewLocalServer(cfg)
 
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	adminStatus := "Usuário Padrão (Portátil)"
-	if config.IsAdmin() {
+	if *sessionWorkerFlag {
+		adminStatus = fmt.Sprintf("Serviço SYSTEM (Worker Sessão %d - Acesso Total UAC)", *sessionIDFlag)
+	} else if config.IsAdmin() {
 		adminStatus = "Administrador (Acesso Total a Telas UAC)"
 	}
 
@@ -733,27 +437,30 @@ func main() {
 		time.Sleep(25 * time.Millisecond)
 	}
 
-	// Initialize Windows System Tray Icon with native context menu
-	trayMgr := tray.StartTray(cfg.Data.ID, config.IsAdmin(), func() {
-		runNativeAppWindow(url)
-	}, func() {
-		go func() {
-			log.Println("[Bandeja] Solicitando elevação de privilégios UAC...")
-			releaseSingleInstanceLock()
-			err := config.ElevateSelf("")
-			if err != nil {
-				log.Printf("[Bandeja] Elevação cancelada ou falhou: %v. Mantendo serviço ativo.", err)
-				_ = acquireSingleInstanceLock(500 * time.Millisecond)
-				return
-			}
-			log.Println("[Bandeja] Processo elevado iniciado com sucesso! Transferindo controle...")
-			time.Sleep(300 * time.Millisecond)
+	// Initialize Windows System Tray Icon with native context menu (skip in SYSTEM worker; handled by user tray companion)
+	var trayMgr *tray.TrayManager
+	if !*sessionWorkerFlag {
+		trayMgr = tray.StartTray(cfg.Data.ID, config.IsAdmin(), func() {
+			runNativeAppWindow(url)
+		}, func() {
+			go func() {
+				log.Println("[Bandeja] Solicitando elevação de privilégios UAC...")
+				releaseSingleInstanceLock()
+				err := config.ElevateSelf("")
+				if err != nil {
+					log.Printf("[Bandeja] Elevação cancelada ou falhou: %v. Mantendo serviço ativo.", err)
+					_ = acquireSingleInstanceLock(500 * time.Millisecond)
+					return
+				}
+				log.Println("[Bandeja] Processo elevado iniciado com sucesso! Transferindo controle...")
+				time.Sleep(300 * time.Millisecond)
+				terminateAppSession(srv)
+			}()
+		}, func() {
 			terminateAppSession(srv)
-		}()
-	}, func() {
-		terminateAppSession(srv)
-	})
-	defer trayMgr.Remove()
+		})
+		defer trayMgr.Remove()
+	}
 
 	// Launch as Standalone Desktop Window (unless in silent autostart background mode)
 	if !*noBrowser {
@@ -761,6 +468,8 @@ func main() {
 	}
 
 	<-stop
-	trayMgr.Remove()
+	if trayMgr != nil {
+		trayMgr.Remove()
+	}
 	terminateAppSession(srv)
 }

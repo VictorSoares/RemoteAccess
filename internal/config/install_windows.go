@@ -218,6 +218,14 @@ func Uninstall(silent bool) error {
 func UninstallStage2(silent bool) error {
 	time.Sleep(800 * time.Millisecond)
 
+	// 0. Stop and remove Windows Service if registered
+	scStopCmd := exec.Command("sc.exe", "stop", "RemoteAccessService")
+	scStopCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	_ = scStopCmd.Run()
+	scDelCmd := exec.Command("sc.exe", "delete", "RemoteAccessService")
+	scDelCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	_ = scDelCmd.Run()
+
 	// Kill other running RemoteAccess instances (our process is RemoteAccess_Uninstall.exe)
 	killCmd := exec.Command("taskkill", "/F", "/IM", "RemoteAccess.exe")
 	killCmd.SysProcAttr = &syscall.SysProcAttr{

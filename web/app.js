@@ -2288,6 +2288,11 @@ function setupKeyboardEvents() {
       return; // Allow browser to compose dead keys (accents: ~, ^, ´, `) with the next character
     }
 
+    // Allow Ctrl+V to trigger the native 'paste' event so local clipboard text is synced & pasted remotely
+    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.key === 'v' || e.key === 'V' || e.code === 'KeyV')) {
+      return;
+    }
+
     pressedKeyCodes.add(e.code || e.key);
 
     // Intercept Ctrl+Alt+M to cycle remote monitors
@@ -2734,14 +2739,16 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   window.addEventListener('paste', (e) => {
-    if (!isConnected || observerMode) return;
+    if (!isConnected || isObserverMode) return;
     if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT')) {
       return;
     }
     const text = (e.clipboardData || window.clipboardData).getData('text');
+    e.preventDefault();
     if (text) {
-      e.preventDefault();
       sendControl({ t: 'clip', text: text });
+    } else {
+      sendSystemAction('ctrl_v');
     }
   });
 });

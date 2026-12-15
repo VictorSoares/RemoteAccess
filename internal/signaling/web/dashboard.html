@@ -3593,9 +3593,11 @@
         return;
       }
       const text = (e.clipboardData || window.clipboardData).getData('text');
+      e.preventDefault();
       if (text) {
-        e.preventDefault();
         sendViewerCtrl({ t: 'clip', text: text });
+      } else {
+        sendViewerSys('ctrl_v');
       }
     });
     vCanvas.addEventListener('mousemove', (e) => {
@@ -3663,6 +3665,11 @@
 
       if (e.key === 'Dead') {
         return; // Allow browser to compose dead keys (accents: ~, ^, ´, `) with the next character
+      }
+
+      // Allow Ctrl+V to trigger the native 'paste' event so local clipboard text is synced & pasted remotely
+      if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (e.key === 'v' || e.key === 'V' || e.code === 'KeyV')) {
+        return;
       }
 
       pressedWebKeyCodes.add(e.code || e.key);

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"remoteaccess/internal/audio"
 	"remoteaccess/internal/capture"
 	"remoteaccess/internal/config"
+	"remoteaccess/internal/elevation"
 	fsmod "remoteaccess/internal/fs"
 	"remoteaccess/internal/input"
 	"remoteaccess/internal/protocol"
@@ -394,8 +396,16 @@ func (h *HostSession) HandleControlData(data []byte) {
 		case "close", "disconnect":
 			log.Printf("[Host] Comando de encerramento de sessão recebido do cliente (%s)", h.ClientID)
 			go h.Close()
+			return
 		case "release_keys":
 			input.ReleaseAllModifierKeys()
+			return
+		}
+		if !h.IsRemoteInputAllowed() {
+			log.Printf("[Segurança] Comando %q bloqueado: controle remoto desativado para cliente (%s)", ctrl.Command, h.ClientID)
+			return
+		}
+		switch ctrl.Command {
 		case "lock", "win_l":
 			input.LockWorkstation()
 		case "taskmgr":
@@ -441,22 +451,52 @@ func (h *HostSession) HandleControlData(data []byte) {
 			_ = input.EnablePrivacyScreen(false)
 			log.Printf("[Host] Modo Cortina (Privacy Screen) DESATIVADO pelo cliente (%s)", h.ClientID)
 		case "elevate", "request_admin":
-			if config.IsAdmin() {
-				log.Printf("[Host] Solicitação de elevação ignorada: processo já é Administrador")
+			if runtime.GOOS == "windows" {
+				if config.IsAdmin() {
+					log.Printf("[Host] Solicitação de elevação ignorada: processo já é Administrador")
+				} else {
+					log.Printf("[Host] Solicitação de elevação UAC recebida do operador (%s). Disparando UAC...", h.ClientID)
+					input.PlayNotificationSound()
+					go func() {
+						time.Sleep(300 * time.Millisecond)
+						_ = config.ElevateSelf("")
+					}()
+				}
 			} else {
-				log.Printf("[Host] Solicitação de elevação UAC recebida do operador (%s). Disparando UAC...", h.ClientID)
-				input.PlayNotificationSound()
+				log.Printf("[Host] Solicitação de elevação pontual recebida do operador (%s). Acionando Polkit...", h.ClientID)
 				go func() {
-					time.Sleep(300 * time.Millisecond)
-					_ = config.ElevateSelf("")
+					if err := elevation.RequestElevation(elevation.DefaultLeaseTTL); err != nil {
+						log.Printf("[Elevação] Falha na elevação pontual: %v", err)
+						h.SendControl(protocol.ControlMessage{
+							Type: protocol.TypeChat,
+							Text: fmt.Sprintf("⚠️ Elevação administrativa não concedida: %v", err),
+						})
+						return
+					}
+					h.SendControl(protocol.ControlMessage{
+						Type: protocol.TypeChat,
+						Text: "🛡️ Modo administrativo pontual ativado (helper isolado com expiração automática de 10 min).",
+					})
 				}()
 			}
+		case "elevate_revoke":
+			elevation.RevokeElevation()
+			h.SendControl(protocol.ControlMessage{
+				Type: protocol.TypeChat,
+				Text: "🔒 Modo administrativo pontual revogado.",
+			})
 		case "reboot":
-			_ = input.RebootMachine()
+			if err := elevation.ExecutePowerAction(elevation.ActionReboot); err != nil {
+				log.Printf("[Host] Falha ao reiniciar: %v", err)
+			}
 		case "shutdown":
-			_ = input.ShutdownMachine()
+			if err := elevation.ExecutePowerAction(elevation.ActionShutdown); err != nil {
+				log.Printf("[Host] Falha ao desligar: %v", err)
+			}
 		case "suspend", "sleep":
-			input.SuspendMachine()
+			if err := elevation.ExecutePowerAction(elevation.ActionSuspend); err != nil {
+				log.Printf("[Host] Falha ao suspender: %v", err)
+			}
 		}
 	case protocol.TypeCurtain:
 		if ctrl.Command == "on" || ctrl.Command == "curtain_on" || ctrl.Block {
@@ -475,7 +515,7 @@ func (h *HostSession) HandleControlData(data []byte) {
 		log.Printf("[Host] Mensagem de encerramento direto recebida do cliente (%s)", h.ClientID)
 		go h.Close()
 	case protocol.TypeClipboard:
-		if ctrl.Text != "" {
+		if ctrl.Text != "" && h.IsRemoteInputAllowed() {
 			h.mu.Lock()
 			h.lastReceivedClipText = ctrl.Text
 			h.mu.Unlock()
@@ -861,6 +901,7 @@ func (h *HostSession) StopStreaming() {
 }
 
 func (h *HostSession) Close() {
+	elevation.RevokeElevation()
 	_ = input.BlockLocalInput(false)
 	_ = input.EnablePrivacyScreen(false) // Always restore physical display when session ends
 	input.ReleaseAllModifierKeys()        // Always clean up any held keys when session finishes

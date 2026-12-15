@@ -39,12 +39,54 @@ var (
 
 // attachThreadToInputDesktop ensures the calling OS thread is attached to the active
 // interactive input desktop (handling UAC, lock screens, and Windows station switches).
-func attachThreadToInputDesktop() {
-	hDesk, _, _ := procOpenInputDesktop.Call(0, 0, 0x10000000)
-	if hDesk != 0 {
-		procSetThreadDesktop.Call(hDesk)
-		procCloseDesktop.Call(hDesk)
+func attachThreadToInputDesktop() bool {
+	// Try MAXIMUM_ALLOWED (0x02000000) first, then fallback to read/write/switch desktop rights (0x0141)
+	hDesk, _, _ := procOpenInputDesktop.Call(0, 0, 0x02000000)
+	if hDesk == 0 {
+		hDesk, _, _ = procOpenInputDesktop.Call(0, 0, 0x0141)
 	}
+	if hDesk != 0 {
+		ret, _, _ := procSetThreadDesktop.Call(hDesk)
+		procCloseDesktop.Call(hDesk)
+		return ret != 0
+	}
+	return false
+}
+
+type captureTask struct {
+	fn   func() (*image.RGBA, error)
+	resp chan captureTaskResult
+}
+
+type captureTaskResult struct {
+	img *image.RGBA
+	err error
+}
+
+var (
+	captureThreadOnce sync.Once
+	captureTaskCh     chan captureTask
+)
+
+// runOnCleanCaptureThread executes screen capture on a dedicated OS thread that never owns
+// any windows or hooks, ensuring SetThreadDesktop can always switch between Default and Winlogon (UAC).
+func runOnCleanCaptureThread(fn func() (*image.RGBA, error)) (*image.RGBA, error) {
+	captureThreadOnce.Do(func() {
+		captureTaskCh = make(chan captureTask, 4)
+		go func() {
+			runtime.LockOSThread()
+			for task := range captureTaskCh {
+				attachThreadToInputDesktop()
+				img, err := task.fn()
+				task.resp <- captureTaskResult{img: img, err: err}
+			}
+		}()
+	})
+
+	resp := make(chan captureTaskResult, 1)
+	captureTaskCh <- captureTask{fn: fn, resp: resp}
+	res := <-resp
+	return res.img, res.err
 }
 
 const (
@@ -386,33 +428,34 @@ func captureDirectGDI(bounds image.Rectangle) (*image.RGBA, error) {
 	return img, nil
 }
 
+func (sc *ScreenCapturer) captureRawImage(displayIdx int, bounds image.Rectangle) (*image.RGBA, error) {
+	return runOnCleanCaptureThread(func() (*image.RGBA, error) {
+		var img *image.RGBA
+		var err error
+		if screenshot.NumActiveDisplays() > displayIdx && displayIdx >= 0 {
+			img, err = screenshot.CaptureDisplay(displayIdx)
+		}
+		if err != nil || img == nil {
+			img, err = captureDirectGDI(bounds)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return img, nil
+	})
+}
+
 // CaptureFrame captures a single frame, burns the mouse cursor, and compresses to JPEG
 func (sc *ScreenCapturer) CaptureFrame() ([]byte, error) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
 	sc.mu.Lock()
 	quality := sc.Quality
 	displayIdx := sc.DisplayIndex
 	bounds := sc.Bounds
 	sc.mu.Unlock()
 
-	var img *image.RGBA
-	var err error
-	if screenshot.NumActiveDisplays() > displayIdx && displayIdx >= 0 {
-		img, err = screenshot.CaptureDisplay(displayIdx)
-	}
-	if err != nil || img == nil {
-		attachThreadToInputDesktop()
-		if screenshot.NumActiveDisplays() > displayIdx && displayIdx >= 0 {
-			img, err = screenshot.CaptureDisplay(displayIdx)
-		}
-	}
-	if err != nil || img == nil {
-		img, err = captureDirectGDI(bounds)
-		if err != nil {
-			return nil, err
-		}
+	img, err := sc.captureRawImage(displayIdx, bounds)
+	if err != nil {
+		return nil, err
 	}
 
 	sc.drawCursor(img)
@@ -433,30 +476,14 @@ func (sc *ScreenCapturer) CaptureFrame() ([]byte, error) {
 
 // CaptureImage returns raw *image.RGBA with cursor
 func (sc *ScreenCapturer) CaptureImage() (*image.RGBA, error) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
 	sc.mu.Lock()
 	displayIdx := sc.DisplayIndex
 	bounds := sc.Bounds
 	sc.mu.Unlock()
 
-	var img *image.RGBA
-	var err error
-	if screenshot.NumActiveDisplays() > displayIdx && displayIdx >= 0 {
-		img, err = screenshot.CaptureDisplay(displayIdx)
-	}
-	if err != nil || img == nil {
-		attachThreadToInputDesktop()
-		if screenshot.NumActiveDisplays() > displayIdx && displayIdx >= 0 {
-			img, err = screenshot.CaptureDisplay(displayIdx)
-		}
-	}
-	if err != nil || img == nil {
-		img, err = captureDirectGDI(bounds)
-		if err != nil {
-			return nil, err
-		}
+	img, err := sc.captureRawImage(displayIdx, bounds)
+	if err != nil {
+		return nil, err
 	}
 	sc.drawCursor(img)
 	return img, nil

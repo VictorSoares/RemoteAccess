@@ -16,15 +16,17 @@ var (
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
-	procRegisterClassExW   = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW     = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
-	procDestroyWindow       = user32.NewProc("DestroyWindow")
-	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
-	procGetMessageW         = user32.NewProc("GetMessageW")
-	procTranslateMessage    = user32.NewProc("TranslateMessage")
-	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
-	procPostMessageW        = user32.NewProc("PostMessageW")
+	procRegisterClassExW           = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW            = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW             = user32.NewProc("DefWindowProcW")
+	procDestroyWindow              = user32.NewProc("DestroyWindow")
+	procPostQuitMessage            = user32.NewProc("PostQuitMessage")
+	procGetMessageW                = user32.NewProc("GetMessageW")
+	procTranslateMessage           = user32.NewProc("TranslateMessage")
+	procDispatchMessageW           = user32.NewProc("DispatchMessageW")
+	procPostMessageW               = user32.NewProc("PostMessageW")
+	procRegisterWindowMessageW     = user32.NewProc("RegisterWindowMessageW")
+	procChangeWindowMessageFilterEx = user32.NewProc("ChangeWindowMessageFilterEx")
 	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
 	procAppendMenuW         = user32.NewProc("AppendMenuW")
 	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
@@ -121,7 +123,10 @@ type TrayManager struct {
 	onExit    func()
 }
 
-var globalTray *TrayManager
+var (
+	globalTray       *TrayManager
+	wmTaskbarCreated uint32
+)
 
 func copyTextToClipboard(text string) {
 	utf16, _ := syscall.UTF16FromString(text)
@@ -217,6 +222,11 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	}
 
+	if wmTaskbarCreated != 0 && msg == wmTaskbarCreated {
+		procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&globalTray.nid)))
+		return 0
+	}
+
 	ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
 	return ret
 }
@@ -277,6 +287,14 @@ func StartTray(hostID string, isAdmin bool, onOpen func(), onAdmin func(), onExi
 		)
 		tm.hwnd = hwnd
 
+		taskbarMsgStr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+		rMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(taskbarMsgStr)))
+		wmTaskbarCreated = uint32(rMsg)
+		if wmTaskbarCreated != 0 && procChangeWindowMessageFilterEx.Find() == nil {
+			// MSGFLT_ALLOW = 1: permite receber TaskbarCreated do Explorer mesmo quando elevado
+			procChangeWindowMessageFilterEx.Call(hwnd, uintptr(wmTaskbarCreated), 1, 0)
+		}
+
 		tipText := fmt.Sprintf("RemoteAccess Portable Pro (ID: %s) - Online", hostID)
 		tipUtf16, _ := syscall.UTF16FromString(tipText)
 
@@ -291,8 +309,12 @@ func StartTray(hostID string, isAdmin bool, onOpen func(), onAdmin func(), onExi
 		copy(nid.szTip[:], tipUtf16)
 
 		tm.nid = nid
-		procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
-		log.Println("[Bandeja] Ícone na bandeja do Windows ativo.")
+		rAdd, _, errAdd := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+		if rAdd == 0 {
+			log.Printf("[Bandeja] Aviso: Shell_NotifyIconW(NIM_ADD) falhou (%v).", errAdd)
+		} else {
+			log.Println("[Bandeja] Ícone na bandeja do Windows ativo.")
+		}
 
 		var msg struct {
 			Hwnd    uintptr

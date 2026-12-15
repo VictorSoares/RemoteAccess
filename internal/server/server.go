@@ -20,6 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 	"remoteaccess/internal/capture"
 	"remoteaccess/internal/config"
+	"remoteaccess/internal/elevation"
 	"remoteaccess/internal/input"
 	"remoteaccess/internal/logger"
 	"remoteaccess/internal/protocol"
@@ -214,6 +215,7 @@ func (s *LocalServer) Start(port int) error {
 	mux.HandleFunc("/api/send-wol", s.handleSendWoL)
 	mux.HandleFunc("/api/system-info", s.handleSystemInfo)
 	mux.HandleFunc("/api/elevate", s.handleElevate)
+	mux.HandleFunc("/api/elevate-revoke", s.handleElevateRevoke)
 	mux.HandleFunc("/api/install", s.handleInstall)
 	mux.HandleFunc("/api/app-close", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -442,6 +444,10 @@ func (s *LocalServer) handleRejectConnection(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *LocalServer) handleHostToggleControl(w http.ResponseWriter, r *http.Request) {
+	if !s.validateLocalRequest(r) {
+		http.Error(w, "Acesso não autorizado", http.StatusForbidden)
+		return
+	}
 	s.mu.Lock()
 	sess := s.hostSession
 	s.mu.Unlock()
@@ -465,6 +471,10 @@ func (s *LocalServer) handleHostToggleControl(w http.ResponseWriter, r *http.Req
 }
 
 func (s *LocalServer) handleKickSession(w http.ResponseWriter, r *http.Request) {
+	if !s.validateLocalRequest(r) {
+		http.Error(w, "Acesso não autorizado", http.StatusForbidden)
+		return
+	}
 	s.mu.Lock()
 	sess := s.hostSession
 	s.hostSession = nil
@@ -530,6 +540,7 @@ func (s *LocalServer) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 		"mac":          primaryMAC,
 		"is_admin":     config.IsAdmin(),
 		"is_installed": config.IsInstalled(),
+		"elevation":    elevation.GetStatus(),
 	})
 }
 
@@ -541,9 +552,31 @@ func (s *LocalServer) handleElevate(w http.ResponseWriter, r *http.Request) {
 	if config.IsAdmin() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"status":   "ok",
-			"is_admin": true,
-			"message":  "O aplicativo já está em execução com privilégios de Administrador.",
+			"status":    "ok",
+			"is_admin":  true,
+			"elevation": elevation.GetStatus(),
+			"message":   "O aplicativo já está em execução com privilégios de Administrador.",
+		})
+		return
+	}
+
+	if runtime.GOOS != "windows" {
+		if err := elevation.RequestElevation(elevation.DefaultLeaseTTL); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"status":    "error",
+				"elevation": elevation.GetStatus(),
+				"message":   fmt.Sprintf("Elevação pontual não concedida: %v", err),
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":    "ok",
+			"is_admin":  false,
+			"elevation": elevation.GetStatus(),
+			"message":   "Helper administrativo pontual ativado (processo principal mantido sem privilégios).",
 		})
 		return
 	}
@@ -567,6 +600,20 @@ func (s *LocalServer) handleElevate(w http.ResponseWriter, r *http.Request) {
 		s.Shutdown()
 		os.Exit(0)
 	}()
+}
+
+func (s *LocalServer) handleElevateRevoke(w http.ResponseWriter, r *http.Request) {
+	if !s.validateLocalRequest(r) {
+		http.Error(w, "Acesso não autorizado", http.StatusForbidden)
+		return
+	}
+	elevation.RevokeElevation()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":    "ok",
+		"elevation": elevation.GetStatus(),
+		"message":   "Elevação administrativa pontual revogada.",
+	})
 }
 
 func (s *LocalServer) handleInstall(w http.ResponseWriter, r *http.Request) {
@@ -638,6 +685,7 @@ func (s *LocalServer) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		"mac":           wol.GetPrimaryMACAddress(),
 		"is_admin":      config.IsAdmin(),
 		"is_installed":  config.IsInstalled(),
+		"elevation":     elevation.GetStatus(),
 	})
 }
 
@@ -1129,6 +1177,7 @@ func (s *LocalServer) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *LocalServer) Shutdown() {
+	elevation.RevokeElevation()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

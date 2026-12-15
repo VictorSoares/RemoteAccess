@@ -4,43 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
-	"syscall"
 
 	"remoteaccess/internal/protocol"
 )
 
-// ListDrives returns the available storage drive letters on Windows (e.g. ["C:\\", "D:\\"])
-func ListDrives() []string {
-	if runtime.GOOS != "windows" {
-		return []string{"/"}
-	}
-
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	getLogicalDrives := kernel32.NewProc("GetLogicalDrives")
-
-	bitmask, _, _ := getLogicalDrives.Call()
-	if bitmask == 0 {
-		return []string{"C:\\"}
-	}
-
-	var drives []string
-	for i := 0; i < 26; i++ {
-		if (bitmask & (1 << i)) != 0 {
-			driveLetter := fmt.Sprintf("%c:\\", 'A'+i)
-			drives = append(drives, driveLetter)
-		}
-	}
-
-	if len(drives) == 0 {
-		return []string{"C:\\"}
-	}
-	return drives
-}
-
-// GetDefaultRoot returns a sensible starting directory (Desktop, User Profile, or C:\)
+// GetDefaultRoot returns a sensible starting directory (Home or root drive)
 func GetDefaultRoot() string {
 	home, err := os.UserHomeDir()
 	if err == nil && home != "" {
@@ -50,7 +20,7 @@ func GetDefaultRoot() string {
 	if len(drives) > 0 {
 		return drives[0]
 	}
-	return "C:\\"
+	return "/"
 }
 
 // ListDirectory reads files and directories at the specified path

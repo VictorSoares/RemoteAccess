@@ -358,12 +358,47 @@ func OpenTaskManager() {
 
 // attachThreadToInputDesktop ensures the calling OS thread is attached to the active
 // interactive input desktop (handling elevated screens, Task Manager, UAC, and lock screens).
-func attachThreadToInputDesktop() {
-	hDesk, _, _ := procOpenInputDesktop.Call(0, 0, 0x10000000)
-	if hDesk != 0 {
-		procSetThreadDesktop.Call(hDesk)
-		procCloseDesktop.Call(hDesk)
+func attachThreadToInputDesktop() bool {
+	hDesk, _, _ := procOpenInputDesktop.Call(0, 0, 0x02000000) // MAXIMUM_ALLOWED
+	if hDesk == 0 {
+		hDesk, _, _ = procOpenInputDesktop.Call(0, 0, 0x0141) // DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_SWITCHDESKTOP
 	}
+	if hDesk != 0 {
+		ret, _, _ := procSetThreadDesktop.Call(hDesk)
+		procCloseDesktop.Call(hDesk)
+		return ret != 0
+	}
+	return false
+}
+
+type inputTask struct {
+	fn   func()
+	done chan struct{}
+}
+
+var (
+	inputThreadOnce sync.Once
+	inputTaskCh     chan inputTask
+)
+
+// runOnCleanInputThread executes Win32 input injection on a dedicated OS thread
+// with no windows or hooks, ensuring SetThreadDesktop can switch to Winlogon (UAC).
+func runOnCleanInputThread(fn func()) {
+	inputThreadOnce.Do(func() {
+		inputTaskCh = make(chan inputTask, 64)
+		go func() {
+			runtime.LockOSThread()
+			for task := range inputTaskCh {
+				attachThreadToInputDesktop()
+				task.fn()
+				close(task.done)
+			}
+		}()
+	})
+
+	done := make(chan struct{})
+	inputTaskCh <- inputTask{fn: fn, done: done}
+	<-done
 }
 
 // SendCtrlAltDel sends the Secure Attention Sequence (SAS) or launches Task Manager / Security options
@@ -460,76 +495,76 @@ func SwitchWindowAltTab() {
 
 // MoveMouseAbsolute sets the cursor to an absolute ratio [0.0, 1.0] across the active screen monitor
 func MoveMouseAbsolute(ratioX, ratioY float64) error {
-	attachThreadToInputDesktop()
-	if ratioX < 0 {
-		ratioX = 0
-	} else if ratioX > 1 {
-		ratioX = 1
-	}
-	if ratioY < 0 {
-		ratioY = 0
-	} else if ratioY > 1 {
-		ratioY = 1
-	}
-
-	activeBoundsMu.RLock()
-	b := activeBounds
-	activeBoundsMu.RUnlock()
-
-	var originX, originY, w, h int32
-	if b.Dx() > 0 && b.Dy() > 0 {
-		originX = int32(b.Min.X)
-		originY = int32(b.Min.Y)
-		w = int32(b.Dx())
-		h = int32(b.Dy())
-	} else {
-		sw, _, _ := procGetSystemMetrics.Call(0) // SM_CXSCREEN
-		sh, _, _ := procGetSystemMetrics.Call(1) // SM_CYSCREEN
-		w = int32(sw)
-		h = int32(sh)
-		if w == 0 {
-			w = 1920
+	runOnCleanInputThread(func() {
+		if ratioX < 0 {
+			ratioX = 0
+		} else if ratioX > 1 {
+			ratioX = 1
 		}
-		if h == 0 {
-			h = 1080
+		if ratioY < 0 {
+			ratioY = 0
+		} else if ratioY > 1 {
+			ratioY = 1
 		}
-	}
 
-	targetX := originX + int32(ratioX*float64(w))
-	targetY := originY + int32(ratioY*float64(h))
+		activeBoundsMu.RLock()
+		b := activeBounds
+		activeBoundsMu.RUnlock()
 
-	// Physical placement
-	procSetCursorPos.Call(uintptr(targetX), uintptr(targetY))
+		var originX, originY, w, h int32
+		if b.Dx() > 0 && b.Dy() > 0 {
+			originX = int32(b.Min.X)
+			originY = int32(b.Min.Y)
+			w = int32(b.Dx())
+			h = int32(b.Dy())
+		} else {
+			sw, _, _ := procGetSystemMetrics.Call(0) // SM_CXSCREEN
+			sh, _, _ := procGetSystemMetrics.Call(1) // SM_CYSCREEN
+			w = int32(sw)
+			h = int32(sh)
+			if w == 0 {
+				w = 1920
+			}
+			if h == 0 {
+				h = 1080
+			}
+		}
 
-	// Calculate absolute normalized virtual coordinates [0..65535] across virtual desktop
-	vw, _, _ := procGetSystemMetrics.Call(78) // SM_CXVIRTUALSCREEN
-	vh, _, _ := procGetSystemMetrics.Call(79) // SM_CYVIRTUALSCREEN
-	vl, _, _ := procGetSystemMetrics.Call(76) // SM_XVIRTUALSCREEN
-	vt, _, _ := procGetSystemMetrics.Call(77) // SM_YVIRTUALSCREEN
-	if vw == 0 {
-		vw = uintptr(w)
-	}
-	if vh == 0 {
-		vh = uintptr(h)
-	}
+		targetX := originX + int32(ratioX*float64(w))
+		targetY := originY + int32(ratioY*float64(h))
 
-	normX := int32(((float64(targetX - int32(vl))) * 65535.0) / float64(vw))
-	normY := int32(((float64(targetY - int32(vt))) * 65535.0) / float64(vh))
+		// Physical placement
+		procSetCursorPos.Call(uintptr(targetX), uintptr(targetY))
 
-	// Synthesize hardware mouse move event with absolute virtual desk flags to trigger Windows DWM taskbar previews and hover states
-	procMouseEvent.Call(
-		uintptr(mouseeventfMove|mouseeventfAbsolute|mouseeventfVirtualDesk),
-		uintptr(normX),
-		uintptr(normY),
-		0,
-		remoteAccessMagicExtraInfo,
-	)
+		// Calculate absolute normalized virtual coordinates [0..65535] across virtual desktop
+		vw, _, _ := procGetSystemMetrics.Call(78) // SM_CXVIRTUALSCREEN
+		vh, _, _ := procGetSystemMetrics.Call(79) // SM_CYVIRTUALSCREEN
+		vl, _, _ := procGetSystemMetrics.Call(76) // SM_XVIRTUALSCREEN
+		vt, _, _ := procGetSystemMetrics.Call(77) // SM_YVIRTUALSCREEN
+		if vw == 0 {
+			vw = uintptr(w)
+		}
+		if vh == 0 {
+			vh = uintptr(h)
+		}
+
+		normX := int32(((float64(targetX - int32(vl))) * 65535.0) / float64(vw))
+		normY := int32(((float64(targetY - int32(vt))) * 65535.0) / float64(vh))
+
+		// Synthesize hardware mouse move event with absolute virtual desk flags to trigger Windows DWM taskbar previews and hover states
+		procMouseEvent.Call(
+			uintptr(mouseeventfMove|mouseeventfAbsolute|mouseeventfVirtualDesk),
+			uintptr(normX),
+			uintptr(normY),
+			0,
+			remoteAccessMagicExtraInfo,
+		)
+	})
 	return nil
 }
 
 // MouseDown triggers a mouse press (0: left, 1: middle, 2: right)
 func MouseDown(button int) error {
-	attachThreadToInputDesktop()
 	var flag uintptr
 	switch button {
 	case 0:
@@ -541,13 +576,14 @@ func MouseDown(button int) error {
 	default:
 		return nil
 	}
-	procMouseEvent.Call(flag, 0, 0, 0, remoteAccessMagicExtraInfo)
+	runOnCleanInputThread(func() {
+		procMouseEvent.Call(flag, 0, 0, 0, remoteAccessMagicExtraInfo)
+	})
 	return nil
 }
 
 // MouseUp triggers a mouse release (0: left, 1: middle, 2: right)
 func MouseUp(button int) error {
-	attachThreadToInputDesktop()
 	var flag uintptr
 	switch button {
 	case 0:
@@ -559,20 +595,23 @@ func MouseUp(button int) error {
 	default:
 		return nil
 	}
-	procMouseEvent.Call(flag, 0, 0, 0, remoteAccessMagicExtraInfo)
+	runOnCleanInputThread(func() {
+		procMouseEvent.Call(flag, 0, 0, 0, remoteAccessMagicExtraInfo)
+	})
 	return nil
 }
 
 // MouseWheel triggers a vertical scroll wheel action
 func MouseWheel(deltaY int) error {
-	attachThreadToInputDesktop()
 	var delta int32
 	if deltaY > 0 {
 		delta = 120
 	} else if deltaY < 0 {
 		delta = -120
 	}
-	procMouseEvent.Call(mouseeventfWheel, 0, 0, uintptr(uint32(delta)), remoteAccessMagicExtraInfo)
+	runOnCleanInputThread(func() {
+		procMouseEvent.Call(mouseeventfWheel, 0, 0, uintptr(uint32(delta)), remoteAccessMagicExtraInfo)
+	})
 	return nil
 }
 
@@ -695,7 +734,14 @@ func isMetaKey(key, code string) bool {
 
 // KeyDownEx simulates key press with bidirectional modifier synchronization
 func KeyDownEx(key, code string, keyCode int, alt, ctrl, shift, meta bool) error {
-	attachThreadToInputDesktop()
+	var err error
+	runOnCleanInputThread(func() {
+		err = keyDownExInternal(key, code, keyCode, alt, ctrl, shift, meta)
+	})
+	return err
+}
+
+func keyDownExInternal(key, code string, keyCode int, alt, ctrl, shift, meta bool) error {
 	// 1. Direct handling of standalone modifier keys
 	if isMetaKey(key, code) {
 		modifierStateMu.Lock()
@@ -800,7 +846,14 @@ func KeyDown(key, code string, keyCode int) error {
 
 // KeyUpEx simulates key release with modifier synchronization
 func KeyUpEx(key, code string, keyCode int, alt, ctrl, shift, meta bool) error {
-	attachThreadToInputDesktop()
+	var err error
+	runOnCleanInputThread(func() {
+		err = keyUpExInternal(key, code, keyCode, alt, ctrl, shift, meta)
+	})
+	return err
+}
+
+func keyUpExInternal(key, code string, keyCode int, alt, ctrl, shift, meta bool) error {
 	// 1. Direct release of standalone modifier keys
 	if isMetaKey(key, code) {
 		modifierStateMu.Lock()

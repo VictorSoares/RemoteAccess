@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package input
 
@@ -33,14 +33,21 @@ func OpenTaskManager() error                   { return nil }
 func LockWorkStation() error                   { return nil }
 func LockWorkstation()                         {}
 func SetSuspendState() error                   { return nil }
+func SuspendMachine()                          {}
 func SystemReboot() error                      { return nil }
+func RebootMachine() error                     { return nil }
 func SystemShutdown() error                    { return nil }
+func ShutdownMachine() error                   { return nil }
 func SetBlockInput(block bool) error           { return nil }
+func BlockLocalInput(block bool) error         { return nil }
 func ShowDesktop()                             {}
 func CloseActiveWindow()                       {}
 func SwitchWindowAltTab()                      {}
 func BringAppToFront()                         {}
+func FlashAppWindow()                          {}
+func PlayNotificationSound()                   {}
 func InstallHooks()                            {}
 func UninstallHooks()                          {}
+func ReleaseAllModifierKeys()                  {}
 func EnablePrivacyScreen(enable bool) error    { return nil }
 func IsPrivacyScreenEnabled() bool             { return false }
