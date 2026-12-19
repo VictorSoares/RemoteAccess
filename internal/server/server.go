@@ -26,6 +26,7 @@ import (
 	"remoteaccess/internal/protocol"
 	"remoteaccess/internal/signaling"
 	"remoteaccess/internal/tray"
+	"remoteaccess/internal/updater"
 	webrtcmod "remoteaccess/internal/webrtc"
 	"remoteaccess/internal/wol"
 )
@@ -56,8 +57,9 @@ type LocalServer struct {
 	cloudWsMu      sync.Mutex
 	cloudStatus    string
 	stopCloud      chan struct{}
-	chatMsgs       []ChatMessage
-	chatMu         sync.Mutex
+	chatMsgs           []ChatMessage
+	chatMu             sync.Mutex
+	OnBeforeUpdateExit func()
 	sessionToken   string
 	pendingMu      sync.Mutex
 	pendingRequest *PendingIncomingRequest
@@ -160,6 +162,7 @@ func NewLocalServer(cfg *config.ConfigManager) *LocalServer {
 
 func (s *LocalServer) Start(port int) error {
 	go s.cloudSignalingLoop()
+	go s.autoUpdateLoop()
 
 	mux := http.NewServeMux()
 
@@ -723,6 +726,7 @@ func (s *LocalServer) handleSetAlias(w http.ResponseWriter, r *http.Request) {
 			Monitors: capture.GetNumDisplays(),
 			MAC:      wol.GetPrimaryMACAddress(),
 			IsAdmin:  config.IsAdmin(),
+			Version:  protocol.AppVersion,
 		})
 	}
 
@@ -800,6 +804,7 @@ func (s *LocalServer) handleSetPassword(w http.ResponseWriter, r *http.Request) 
 			Monitors: capture.GetNumDisplays(),
 			MAC:      wol.GetPrimaryMACAddress(),
 			IsAdmin:  config.IsAdmin(),
+			Version:  protocol.AppVersion,
 		})
 	}
 
@@ -911,6 +916,7 @@ func (s *LocalServer) cloudSignalingLoop() {
 			Monitors: numDisplays,
 			MAC:      primaryMAC,
 			IsAdmin:  isAdmin,
+			Version:  protocol.AppVersion,
 		})
 		if err != nil {
 			conn.Close()
@@ -1148,6 +1154,56 @@ func (s *LocalServer) handleSignalingMessage(conn *websocket.Conn, msg protocol.
 		s.chatMu.Lock()
 		s.chatMsgs = nil
 		s.chatMu.Unlock()
+
+	case protocol.ActionUpdate:
+		log.Printf("[AutoUpdate] Comando de atualização recebido do servidor de sinalização")
+		go s.TriggerSelfUpdate()
+	}
+}
+
+func (s *LocalServer) hasActiveHostSession() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.hostSession != nil
+}
+
+// TriggerSelfUpdate checks the signaling server for a newer Windows binary and applies it if idle.
+func (s *LocalServer) TriggerSelfUpdate() {
+	s.mu.RLock()
+	sigURL := s.Config.Data.SignalingURL
+	onExit := s.OnBeforeUpdateExit
+	s.mu.RUnlock()
+
+	if sigURL == "" {
+		return
+	}
+	updated, err := updater.CheckAndApply(sigURL, s.hasActiveHostSession, onExit)
+	if err != nil {
+		log.Printf("[AutoUpdate] %v", err)
+		return
+	}
+	if updated {
+		log.Printf("[AutoUpdate] Atualização aplicada com sucesso")
+	}
+}
+
+func (s *LocalServer) autoUpdateLoop() {
+	select {
+	case <-time.After(30 * time.Second):
+	case <-s.stopCloud:
+		return
+	}
+	s.TriggerSelfUpdate()
+
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			s.TriggerSelfUpdate()
+		case <-s.stopCloud:
+			return
+		}
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -661,5 +663,82 @@ func TestStaticIconsAndFavicon(t *testing.T) {
 	}
 	if wIcon32.Body.Len() == 0 {
 		t.Errorf("Expected non-empty icon_32 body")
+	}
+}
+
+func TestHandleDownloadExe(t *testing.T) {
+	srv := NewServer()
+	defer srv.Close()
+
+	tmpDir := t.TempDir()
+	fakeExe := filepath.Join(tmpDir, "RemoteAccess.exe")
+	payload := []byte("MZ-fake-pe-binary")
+	if err := os.WriteFile(fakeExe, payload, 0644); err != nil {
+		t.Fatalf("failed to write temp exe: %v", err)
+	}
+
+	t.Setenv("REMOTEACCESS_EXE_PATH", fakeExe)
+
+	// 1. GET /download/RemoteAccess.exe via HandleDashboard router
+	req := httptest.NewRequest(http.MethodGet, "/download/RemoteAccess.exe", nil)
+	w := httptest.NewRecorder()
+	srv.HandleDashboard(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK, got %d", w.Code)
+	}
+	if cd := w.Header().Get("Content-Disposition"); cd != `attachment; filename="RemoteAccess.exe"` {
+		t.Errorf("Unexpected Content-Disposition: %q", cd)
+	}
+	if !bytes.Equal(w.Body.Bytes(), payload) {
+		t.Errorf("Downloaded payload mismatch: got %q, want %q", w.Body.Bytes(), payload)
+	}
+
+	// 2. Method not allowed
+	reqPost := httptest.NewRequest(http.MethodPost, "/download", nil)
+	wPost := httptest.NewRecorder()
+	srv.HandleDownloadExe(wPost, reqPost)
+	if wPost.Code != http.StatusMethodNotAllowed {
+		t.Errorf("Expected 405 Method Not Allowed, got %d", wPost.Code)
+	}
+
+	// 3. Missing file returns 404
+	emptyDir := t.TempDir()
+	t.Setenv("REMOTEACCESS_EXE_PATH", filepath.Join(emptyDir, "missing.exe"))
+	oldWd, _ := os.Getwd()
+	_ = os.Chdir(emptyDir)
+	defer func() { _ = os.Chdir(oldWd) }()
+
+	reqMissing := httptest.NewRequest(http.MethodGet, "/download/RemoteAccess.exe", nil)
+	wMissing := httptest.NewRecorder()
+	srv.HandleDownloadExe(wMissing, reqMissing)
+	if wMissing.Code != http.StatusNotFound {
+		t.Errorf("Expected 404 Not Found when exe missing, got %d", wMissing.Code)
+	}
+}
+
+func TestHandleVersion(t *testing.T) {
+	srv := NewServer()
+	defer srv.Close()
+
+	tmpDir := t.TempDir()
+	fakeExe := filepath.Join(tmpDir, "RemoteAccess.exe")
+	if err := os.WriteFile(fakeExe, []byte("MZ-version-check"), 0644); err != nil {
+		t.Fatalf("failed to write temp exe: %v", err)
+	}
+	t.Setenv("REMOTEACCESS_EXE_PATH", fakeExe)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/version", nil)
+	w := httptest.NewRecorder()
+	srv.HandleVersion(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK, got %d", w.Code)
+	}
+
+	var info ExeReleaseInfo
+	if err := json.NewDecoder(w.Body).Decode(&info); err != nil {
+		t.Fatalf("decode /api/version: %v", err)
+	}
+	if !info.Available || info.SHA256 == "" || info.Size != int64(len("MZ-version-check")) {
+		t.Errorf("Unexpected ExeReleaseInfo: %+v", info)
 	}
 }

@@ -433,7 +433,11 @@ func (h *HostSession) HandleControlData(data []byte) {
 		case "ctrl_z", "undo":
 			input.SendCtrlShortcut(0x5A) // 'Z'
 		case "block_input":
-			_ = input.BlockLocalInput(ctrl.Block)
+			if err := input.BlockLocalInput(ctrl.Block); err != nil {
+				log.Printf("[Host] Falha ao alterar bloqueio de entrada física (%v) para cliente (%s): %v", ctrl.Block, h.ClientID, err)
+			} else {
+				log.Printf("[Host] Bloqueio de entrada física (%v) aplicado para cliente (%s)", ctrl.Block, h.ClientID)
+			}
 		case "autolock_on":
 			h.mu.Lock()
 			h.autoLockOnClose = true

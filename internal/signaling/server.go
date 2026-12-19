@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"math/big"
@@ -98,6 +101,7 @@ type Peer struct {
 	MAC            string          `json:"mac,omitempty"`
 	IsHost         bool            `json:"is_host"`
 	IsAdmin        bool            `json:"is_admin,omitempty"`
+	Version        string          `json:"version,omitempty"`
 	Password       string          `json:"password,omitempty"`
 	RemoteAddr     string          `json:"remote_addr"`
 	ConnectedAt    time.Time       `json:"connected_at"`
@@ -727,6 +731,9 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			}
 			peer.IsHost = true
 			peer.IsAdmin = msg.IsAdmin
+			if msg.Version != "" {
+				peer.Version = msg.Version
+			}
 			peer.Password = msg.Password
 			s.peers[msg.ID] = peer
 			s.mu.Unlock()
@@ -1172,6 +1179,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 		MAC            string `json:"mac,omitempty"`
 		IsHost         bool   `json:"is_host"`
 		IsAdmin        bool   `json:"is_admin"`
+		Version        string `json:"version,omitempty"`
 		HasPassword    bool   `json:"has_password"`
 		DurationSec    int    `json:"duration_sec"`
 		RemoteAddr     string `json:"remote_addr"`
@@ -1267,6 +1275,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 			MAC:            p.MAC,
 			IsHost:         p.IsHost,
 			IsAdmin:        p.IsAdmin,
+			Version:        p.Version,
 			HasPassword:    p.Password != "",
 			DurationSec:    int(time.Since(p.ConnectedAt).Seconds()),
 			RemoteAddr:     p.RemoteAddr,
@@ -1278,6 +1287,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, r, http.StatusOK, map[string]interface{}{
 		"status":          "online",
+		"latest_version":  protocol.AppVersion,
 		"uptime_sec":      int(time.Since(s.startTime).Seconds()),
 		"total_online":    hostCount,
 		"host_count":      hostCount,
@@ -1532,6 +1542,177 @@ func (s *Server) HandleIcon32(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(icon32PNG)
 }
 
+func resolveDownloadExePath() string {
+	candidates := []string{
+		strings.TrimSpace(os.Getenv("REMOTEACCESS_EXE_PATH")),
+		"/RemoteAccess.exe",
+		"RemoteAccess.exe",
+	}
+	for _, p := range candidates {
+		if p == "" {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// ExeReleaseInfo describes the downloadable Windows client binary metadata.
+type ExeReleaseInfo struct {
+	Available   bool   `json:"available"`
+	Version     string `json:"version"`
+	SHA256      string `json:"sha256,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	DownloadURL string `json:"download_url"`
+}
+
+var (
+	exeInfoMu      sync.Mutex
+	cachedExePath  string
+	cachedExeMod   time.Time
+	cachedExeSize  int64
+	cachedExeHash  string
+)
+
+func getExeReleaseInfo() ExeReleaseInfo {
+	exePath := resolveDownloadExePath()
+	if exePath == "" {
+		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+	}
+	info, err := os.Stat(exePath)
+	if err != nil || info.IsDir() {
+		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+	}
+
+	exeInfoMu.Lock()
+	defer exeInfoMu.Unlock()
+
+	if cachedExeHash != "" && cachedExePath == exePath && cachedExeMod.Equal(info.ModTime()) && cachedExeSize == info.Size() {
+		return ExeReleaseInfo{
+			Available:   true,
+			Version:     protocol.AppVersion,
+			SHA256:      cachedExeHash,
+			Size:        cachedExeSize,
+			DownloadURL: "/download/RemoteAccess.exe",
+		}
+	}
+
+	f, err := os.Open(exePath)
+	if err != nil {
+		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+	}
+
+	cachedExePath = exePath
+	cachedExeMod = info.ModTime()
+	cachedExeSize = info.Size()
+	cachedExeHash = hex.EncodeToString(h.Sum(nil))
+
+	return ExeReleaseInfo{
+		Available:   true,
+		Version:     protocol.AppVersion,
+		SHA256:      cachedExeHash,
+		Size:        cachedExeSize,
+		DownloadURL: "/download/RemoteAccess.exe",
+	}
+}
+
+// HandleVersion returns the latest downloadable RemoteAccess.exe SHA-256 and size.
+func (s *Server) HandleVersion(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	_ = json.NewEncoder(w).Encode(getExeReleaseInfo())
+}
+
+// HandleUpdatePeers notifies one or all connected peers to check and apply an auto-update.
+func (s *Server) HandleUpdatePeers(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	rel := getExeReleaseInfo()
+	if !rel.Available {
+		http.Error(w, "RemoteAccess.exe indisponivel no servidor", http.StatusNotFound)
+		return
+	}
+
+	s.mu.RLock()
+	targets := make([]*Peer, 0, len(s.peers))
+	if req.ID == "" || strings.EqualFold(req.ID, "all") {
+		for _, p := range s.peers {
+			targets = append(targets, p)
+		}
+	} else if p, ok := s.peers[req.ID]; ok {
+		targets = append(targets, p)
+	}
+	s.mu.RUnlock()
+
+	notified := 0
+	for _, p := range targets {
+		p.mu.Lock()
+		err := p.Conn.WriteJSON(protocol.SignalingMessage{
+			Action:  protocol.ActionUpdate,
+			Message: rel.SHA256,
+		})
+		p.mu.Unlock()
+		if err == nil {
+			notified++
+		}
+	}
+
+	s.addLog("Comando de atualização automática enviado para %d dispositivo(s)", notified)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":   "ok",
+		"notified": notified,
+		"sha256":   rel.SHA256,
+	})
+}
+
+// HandleDownloadExe serves the Windows client binary for direct sharing via the web portal.
+func (s *Server) HandleDownloadExe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	exePath := resolveDownloadExePath()
+	if exePath == "" {
+		http.Error(w, "RemoteAccess.exe indisponivel no servidor", http.StatusNotFound)
+		return
+	}
+
+	// Extend write deadline so large binary downloads do not time out on slow connections.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+
+	w.Header().Set("Content-Disposition", `attachment; filename="RemoteAccess.exe"`)
+	w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, exePath)
+}
+
 func (s *Server) HandleDashboard(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/favicon.ico" {
 		s.HandleFavicon(w, r)
@@ -1543,6 +1724,10 @@ func (s *Server) HandleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/icon_32.png" {
 		s.HandleIcon32(w, r)
+		return
+	}
+	if r.URL.Path == "/download" || r.URL.Path == "/download/RemoteAccess.exe" {
+		s.HandleDownloadExe(w, r)
 		return
 	}
 	if r.URL.Path != "/" && r.URL.Path != "/dashboard" {

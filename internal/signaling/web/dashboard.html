@@ -1074,6 +1074,11 @@
           🔓 Desbloquear Cluster
         </button>
       </form>
+      <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid rgba(255,255,255,0.08);">
+        <a href="/download/RemoteAccess.exe" download="RemoteAccess.exe" class="btn-action" style="width: 100%; justify-content: center; padding: 0.7rem; background: rgba(59, 130, 246, 0.14); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.3); text-decoration: none; font-size: 0.82rem;">
+          📥 Baixar RemoteAccess.exe (Windows)
+        </a>
+      </div>
     </div>
   </div>
 
@@ -1092,6 +1097,12 @@
         <div class="dot"></div>
         <span>Cluster 100% Online</span>
       </div>
+      <a href="/download/RemoteAccess.exe" download="RemoteAccess.exe" class="btn-action" title="Baixar executável Windows para compartilhar" style="background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.3); font-size: 0.75rem; text-decoration: none;">
+        📥 Baixar .EXE
+      </a>
+      <button onclick="triggerUpdateAllPeers()" class="btn-action" title="Enviar comando de atualização automática para todos os PCs conectados" style="background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.75rem;">
+        🔄 Atualizar PCs
+      </button>
       <button onclick="logoutAdmin()" class="btn-action" style="background: rgba(255,255,255,0.06); color: var(--text-muted); font-size: 0.75rem;">
         Sair
       </button>
@@ -1396,6 +1407,7 @@
       <button id="btn-viewer-scale-toggle" class="btn-action" onclick="toggleViewerScale()" title="Alternar Escala (Ajustar vs 100% Original)"><span>🔍</span> <span id="viewer-scale-label" class="dock-label dock-label-opt">Ajustar</span></button>
       <button id="btn-viewer-curtain-toggle" class="btn-action" onclick="toggleViewerCurtain()" title="Modo Cortina: Oculta a tela física no host remoto"><span id="viewer-curtain-icon">🕶️</span></button>
       <button id="btn-viewer-autolock-toggle" class="btn-action" onclick="toggleViewerAutoLock()" title="Bloquear automaticamente o computador remoto ao desconectar"><span id="viewer-autolock-icon">🔓</span></button>
+      <button id="btn-viewer-block-input" class="btn-action" onclick="toggleViewerBlockInput()" title="Bloquear Mouse e Teclado Físico do Cliente Acessado"><span id="viewer-block-input-icon">🚫</span></button>
       <button id="btn-viewer-audio-toggle" class="btn-action" onclick="toggleViewerAudio()" title="Alternar Áudio Remoto" style="background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4);"><span id="viewer-audio-icon">🔊</span></button>
       <button class="btn-action" onclick="openWebFileManagerModal()" title="Gerenciador de Arquivos Bidirecional"><span>📁</span> <span class="dock-label dock-label-opt">Arquivos</span></button>
       <input type="file" id="web-viewer-file-input" style="display: none;" multiple onchange="handleWebFileSelect(this.files)">
@@ -1689,19 +1701,21 @@
       viewerInputBlocked = !viewerInputBlocked;
       sendViewerCtrl({ t: 'sys_cmd', cmd: 'block_input', block: viewerInputBlocked });
       const btn = document.getElementById('btn-viewer-block-input');
+      const icon = document.getElementById('viewer-block-input-icon');
       if (btn) {
         if (viewerInputBlocked) {
           btn.style.background = 'rgba(239, 68, 68, 0.25)';
           btn.style.color = '#f87171';
           btn.style.borderColor = 'rgba(239, 68, 68, 0.5)';
-          btn.innerText = '🔒 Entrada Bloqueada';
+          btn.title = 'Entrada Física Bloqueada (clique para liberar)';
         } else {
           btn.style.background = 'rgba(255, 255, 255, 0.08)';
           btn.style.color = '#fff';
-          btn.style.borderColor = 'rgba(255, 255, 255, 0.15)';
-          btn.innerText = '🚫 Bloquear Entrada';
+          btn.style.borderColor = 'transparent';
+          btn.title = 'Bloquear Mouse e Teclado Físico do Cliente Acessado';
         }
       }
+      if (icon) icon.innerText = viewerInputBlocked ? '🔒' : '🚫';
     }
 
     function toggleViewerScale() {
@@ -2185,7 +2199,18 @@
 
             const monCount = p.monitors || 1;
             const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
-            const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + monBadge + '</div>';
+            const latestVer = data.latest_version || '1.0.0';
+            let verBadge = '';
+            if (p.is_host) {
+              if (p.version && p.version === latestVer) {
+                verBadge = '<span class="badge-type" style="background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35);" title="Versão atualizada">v' + p.version + '</span>';
+              } else if (p.version) {
+                verBadge = '<span class="badge-type" style="background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35);" title="Desatualizado (atual: v' + latestVer + ')">v' + p.version + '</span>';
+              } else {
+                verBadge = '<span class="badge-type" style="background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);" title="Versão antiga sem suporte a auto-update">legado</span>';
+              }
+            }
+            const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + verBadge + monBadge + '</div>';
 
             let statusHtml = '<span style="color: #4ade80; font-weight: 700;">🟢 Disponível</span>';
             if (p.blocked) {
@@ -2391,6 +2416,41 @@
         refreshData();
       } catch (err) {
         await showModalAlert('Erro', 'Erro ao desconectar dispositivo.', '❌');
+      }
+    }
+
+    async function triggerUpdateAllPeers() {
+      const ok = await showModalConfirm(
+        'Atualizar Todos os PCs',
+        'Enviar comando de atualização automática para todos os computadores Windows conectados?',
+        '🔄',
+        'Atualizar Agora',
+        'Cancelar'
+      );
+      if (!ok) return;
+      try {
+        const res = await fetch('/api/update', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': adminKey
+          },
+          body: JSON.stringify({ id: 'all' })
+        });
+        if (!res.ok) {
+          const msg = await res.text();
+          await showModalAlert('Aviso', msg || 'Falha ao disparar atualização.', '⚠️');
+          return;
+        }
+        const data = await res.json();
+        await showModalAlert(
+          'Atualização Enviada',
+          'Comando enviado para ' + (data.notified || 0) + ' dispositivo(s) conectado(s). Os clientes sem sessão ativa serão atualizados automaticamente.',
+          '✅'
+        );
+        refreshData();
+      } catch (err) {
+        await showModalAlert('Erro', 'Erro ao enviar comando de atualização.', '❌');
       }
     }
 
@@ -3238,6 +3298,18 @@
       }
       const autoLockIcon = document.getElementById('viewer-autolock-icon');
       if (autoLockIcon) autoLockIcon.innerText = '🔓';
+
+      // Reset local input block
+      viewerInputBlocked = false;
+      const blockInputBtn = document.getElementById('btn-viewer-block-input');
+      if (blockInputBtn) {
+        blockInputBtn.style.background = 'rgba(255, 255, 255, 0.08)';
+        blockInputBtn.style.color = '#fff';
+        blockInputBtn.style.borderColor = 'transparent';
+        blockInputBtn.title = 'Bloquear Mouse e Teclado Físico do Cliente Acessado';
+      }
+      const blockInputIcon = document.getElementById('viewer-block-input-icon');
+      if (blockInputIcon) blockInputIcon.innerText = '🚫';
 
       // Reset scale
       isWebScale1to1 = false;

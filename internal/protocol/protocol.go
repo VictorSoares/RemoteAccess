@@ -6,6 +6,9 @@ import (
 	"fmt"
 )
 
+// AppVersion identifies the current RemoteAccess client release version.
+const AppVersion = "1.0.0"
+
 // Signaling Action Types
 const (
 	ActionRegister        = "register"
@@ -21,6 +24,7 @@ const (
 	ActionIncomingRequest = "incoming_request"
 	ActionAccept          = "accept"
 	ActionReject          = "reject"
+	ActionUpdate          = "update"
 )
 
 // SessionPermissions defines features permitted by the host during interactive attended sessions
@@ -38,6 +42,7 @@ type SignalingMessage struct {
 	Monitors    int                 `json:"monitors,omitempty"`
 	MAC         string              `json:"mac,omitempty"`
 	IsAdmin     bool                `json:"is_admin,omitempty"`
+	Version     string              `json:"version,omitempty"`
 	TargetID    string              `json:"targetId,omitempty"`
 	HostID      string              `json:"host_id,omitempty"`
 	Password    string              `json:"password,omitempty"`

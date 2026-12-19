@@ -37,6 +37,8 @@ func main() {
 	http.HandleFunc("/api/logs", srv.HandleLogs)
 	http.HandleFunc("/api/kick", srv.HandleKick)
 	http.HandleFunc("/api/wol", srv.HandleWoL)
+	http.HandleFunc("/api/version", srv.HandleVersion)
+	http.HandleFunc("/api/update", srv.HandleUpdatePeers)
 
 	// Health check endpoint for Render/Cloud monitoring
 	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +50,10 @@ func main() {
 	http.HandleFunc("/favicon.ico", srv.HandleFavicon)
 	http.HandleFunc("/icon.png", srv.HandleIcon)
 	http.HandleFunc("/icon_32.png", srv.HandleIcon32)
+
+	// Direct Windows client executable download endpoints
+	http.HandleFunc("/download", srv.HandleDownloadExe)
+	http.HandleFunc("/download/RemoteAccess.exe", srv.HandleDownloadExe)
 
 	// Render modern Web Dashboard on root path
 	http.HandleFunc("/", srv.HandleDashboard)

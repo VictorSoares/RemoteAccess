@@ -18,13 +18,15 @@ import (
 	"remoteaccess/internal/config"
 	"remoteaccess/internal/elevation"
 	"remoteaccess/internal/logger"
+	"remoteaccess/internal/protocol"
 	"remoteaccess/internal/server"
 	"remoteaccess/internal/service"
 	"remoteaccess/internal/tray"
+	"remoteaccess/internal/updater"
 	"remoteaccess/internal/vdisplay"
 )
 
-const version = "2.0.0"
+const version = protocol.AppVersion
 
 var shutdownMu sync.Mutex
 
@@ -143,6 +145,8 @@ func shouldPerformTakeover(isolated bool) bool {
 }
 
 func main() {
+	updater.CleanupOldBinary()
+
 	portFlag := flag.Int("port", 8080, "Porta local para o painel de controle")
 	noBrowser := flag.Bool("no-browser", false, "Modo silencioso de segundo plano (para inicializacao com Windows)")
 	autostart := flag.Bool("autostart", false, "Ativar inicialização automática com o Windows")
@@ -460,6 +464,15 @@ func main() {
 			terminateAppSession(srv)
 		})
 		defer trayMgr.Remove()
+	}
+
+	srv.OnBeforeUpdateExit = func() {
+		elevation.RevokeElevation()
+		killActiveAppWindow()
+		if trayMgr != nil {
+			trayMgr.Remove()
+		}
+		releaseSingleInstanceLock()
 	}
 
 	// Launch as Standalone Desktop Window (unless in silent autostart background mode)

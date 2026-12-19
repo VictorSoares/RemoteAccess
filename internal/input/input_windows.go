@@ -87,6 +87,10 @@ var (
 	kbdHook        uintptr
 	mouseHook      uintptr
 	hookThreadId   uint32
+	hookDoneChan   chan struct{}
+	hookCbOnce     sync.Once
+	cbKbdPtr       uintptr
+	cbMousePtr     uintptr
 )
 
 const (
@@ -188,21 +192,34 @@ func BlockLocalInput(block bool) error {
 
 	// Install/Uninstall user-mode Low-Level Hooks that selectively filter physical inputs while allowing injected ones
 	if block && !isHooked {
-		isHooked = true
-		startedChan := make(chan struct{})
+		hookCbOnce.Do(func() {
+			cbKbdPtr = syscall.NewCallback(keyboardHookCallback)
+			cbMousePtr = syscall.NewCallback(mouseHookCallback)
+		})
+
+		startedChan := make(chan error, 1)
+		doneChan := make(chan struct{})
+		hookDoneChan = doneChan
+
 		go func() {
+			// Low-level Windows hooks and GetMessageW MUST stay pinned to the same OS thread.
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			defer close(doneChan)
+
 			tid, _, _ := procGetCurrentThreadId.Call()
 			hookThreadId = uint32(tid)
 
-			cbKbd := syscall.NewCallback(keyboardHookCallback)
-			cbMouse := syscall.NewCallback(mouseHookCallback)
-
-			hKbd, _, _ := procSetWindowsHookExW.Call(whKeyboardLL, cbKbd, 0, 0)
-			hMouse, _, _ := procSetWindowsHookExW.Call(whMouseLL, cbMouse, 0, 0)
+			hKbd, _, kbdErr := procSetWindowsHookExW.Call(whKeyboardLL, cbKbdPtr, 0, 0)
+			hMouse, _, mouseErr := procSetWindowsHookExW.Call(whMouseLL, cbMousePtr, 0, 0)
+			if hKbd == 0 && hMouse == 0 {
+				hookThreadId = 0
+				startedChan <- fmt.Errorf("SetWindowsHookExW failed: kbd=%v mouse=%v", kbdErr, mouseErr)
+				return
+			}
 			kbdHook = hKbd
 			mouseHook = hMouse
-
-			close(startedChan)
+			startedChan <- nil
 
 			var msg struct {
 				Hwnd    uintptr
@@ -227,21 +244,35 @@ func BlockLocalInput(block bool) error {
 				procUnhookWindowsHookEx.Call(mouseHook)
 				mouseHook = 0
 			}
+			hookThreadId = 0
 		}()
-		<-startedChan
+
+		if err := <-startedChan; err != nil {
+			hookDoneChan = nil
+			return err
+		}
+		isHooked = true
 	} else if !block && isHooked {
 		isHooked = false
-		if hookThreadId != 0 {
-			procPostThreadMessageW.Call(uintptr(hookThreadId), wmQuit, 0, 0)
-			hookThreadId = 0
+		tid := hookThreadId
+		doneChan := hookDoneChan
+		if tid != 0 {
+			procPostThreadMessageW.Call(uintptr(tid), wmQuit, 0, 0)
 		}
-		if kbdHook != 0 {
-			procUnhookWindowsHookEx.Call(kbdHook)
-			kbdHook = 0
-		}
-		if mouseHook != 0 {
-			procUnhookWindowsHookEx.Call(mouseHook)
-			mouseHook = 0
+		if doneChan != nil {
+			select {
+			case <-doneChan:
+			case <-time.After(500 * time.Millisecond):
+				if kbdHook != 0 {
+					procUnhookWindowsHookEx.Call(kbdHook)
+					kbdHook = 0
+				}
+				if mouseHook != 0 {
+					procUnhookWindowsHookEx.Call(mouseHook)
+					mouseHook = 0
+				}
+			}
+			hookDoneChan = nil
 		}
 	}
 
