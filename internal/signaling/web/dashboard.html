@@ -45,10 +45,14 @@
       background: rgba(15, 23, 42, 0.9);
       backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
-      padding: 1rem 2rem;
+      padding: 0.85rem 1.5rem;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      max-width: 100%;
+      box-sizing: border-box;
     }
     .brand {
       display: flex;
@@ -82,7 +86,8 @@
     .header-right {
       display: flex;
       align-items: center;
-      gap: 0.75rem;
+      flex-wrap: wrap;
+      gap: 0.5rem;
     }
     .status-pill {
       display: flex;
@@ -660,7 +665,7 @@
       justify-content: flex-start;
       align-items: center;
       gap: 4px;
-      max-width: calc(100vw - 16px);
+      max-width: calc(100vw - 24px);
       width: max-content;
       box-sizing: border-box;
       overflow-x: auto;
@@ -741,8 +746,8 @@
       font-weight: 700;
       box-shadow: 0 0 10px rgba(37, 99, 235, 0.6);
     }
-    /* Breakpoint 1: Telas de notebook 15" e 16" (1280px a 1536px escaladas) */
-    @media (max-width: 1550px) {
+    /* Breakpoint 1: Telas padrão e notebooks (<= 1750px) — mantém apenas ícones nas ações secundárias */
+    @media (max-width: 1750px) {
       .web-viewer-dock .dock-label-opt {
         display: none !important;
       }
