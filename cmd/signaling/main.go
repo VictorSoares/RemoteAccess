@@ -37,6 +37,7 @@ func main() {
 	http.HandleFunc("/api/logs", srv.HandleLogs)
 	http.HandleFunc("/api/kick", srv.HandleKick)
 	http.HandleFunc("/api/wol", srv.HandleWoL)
+	http.HandleFunc("/api/power", srv.HandlePower)
 	http.HandleFunc("/api/version", srv.HandleVersion)
 	http.HandleFunc("/api/update", srv.HandleUpdatePeers)
 

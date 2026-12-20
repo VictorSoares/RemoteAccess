@@ -742,3 +742,34 @@ func TestHandleVersion(t *testing.T) {
 		t.Errorf("Unexpected ExeReleaseInfo: %+v", info)
 	}
 }
+
+func TestHandlePowerAuthAndValidation(t *testing.T) {
+	srv := NewServer()
+	defer srv.Close()
+
+	// 1. Unauthorized without admin key
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/api/power", strings.NewReader(`{"id":"123","action":"reboot"}`))
+	wUnauth := httptest.NewRecorder()
+	srv.HandlePower(wUnauth, reqUnauth)
+	if wUnauth.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 Unauthorized, got %d", wUnauth.Code)
+	}
+
+	// 2. Reject invalid action (e.g. suspend not allowed here)
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/power", strings.NewReader(`{"id":"123","action":"suspend"}`))
+	reqBad.Header.Set("X-Admin-Key", srv.adminKey)
+	wBad := httptest.NewRecorder()
+	srv.HandlePower(wBad, reqBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 Bad Request for invalid action, got %d", wBad.Code)
+	}
+
+	// 3. Offline host returns 404
+	reqMiss := httptest.NewRequest(http.MethodPost, "/api/power", strings.NewReader(`{"id":"999999","action":"shutdown"}`))
+	reqMiss.Header.Set("X-Admin-Key", srv.adminKey)
+	wMiss := httptest.NewRecorder()
+	srv.HandlePower(wMiss, reqMiss)
+	if wMiss.Code != http.StatusNotFound {
+		t.Errorf("Expected 404 Not Found for offline host, got %d", wMiss.Code)
+	}
+}

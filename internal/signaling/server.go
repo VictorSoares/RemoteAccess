@@ -99,10 +99,11 @@ type Peer struct {
 	Alias          string          `json:"alias"`
 	Monitors       int             `json:"monitors"`
 	MAC            string          `json:"mac,omitempty"`
-	IsHost         bool            `json:"is_host"`
-	IsAdmin        bool            `json:"is_admin,omitempty"`
-	Version        string          `json:"version,omitempty"`
-	Password       string          `json:"password,omitempty"`
+	IsHost            bool            `json:"is_host"`
+	IsAdmin           bool            `json:"is_admin,omitempty"`
+	Version           string          `json:"version,omitempty"`
+	PasswordlessUntil time.Time       `json:"-"`
+	Password          string          `json:"password,omitempty"`
 	RemoteAddr     string          `json:"remote_addr"`
 	ConnectedAt    time.Time       `json:"connected_at"`
 	ActiveTargetID string          `json:"active_target_id"`
@@ -734,6 +735,11 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			if msg.Version != "" {
 				peer.Version = msg.Version
 			}
+			if msg.Passwordless {
+				peer.PasswordlessUntil = time.Now().Add(65 * time.Second)
+			} else {
+				peer.PasswordlessUntil = time.Time{}
+			}
 			peer.Password = msg.Password
 			s.peers[msg.ID] = peer
 			s.mu.Unlock()
@@ -824,8 +830,9 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if targetPeer.Password != "" && msg.Password != "" {
-				if subtle.ConstantTimeCompare([]byte(targetPeer.Password), []byte(msg.Password)) == 1 {
+			isPasswordless := !targetPeer.PasswordlessUntil.IsZero() && time.Now().Before(targetPeer.PasswordlessUntil)
+			if isPasswordless || (targetPeer.Password != "" && msg.Password != "") {
+				if isPasswordless || subtle.ConstantTimeCompare([]byte(targetPeer.Password), []byte(msg.Password)) == 1 {
 					s.resetFailedAttempts(clientIP, msg.TargetID)
 
 					if msg.ID == "" {
@@ -1177,10 +1184,11 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 		Alias          string `json:"alias"`
 		Monitors       int    `json:"monitors"`
 		MAC            string `json:"mac,omitempty"`
-		IsHost         bool   `json:"is_host"`
-		IsAdmin        bool   `json:"is_admin"`
-		Version        string `json:"version,omitempty"`
-		HasPassword    bool   `json:"has_password"`
+		IsHost          bool   `json:"is_host"`
+		IsAdmin         bool   `json:"is_admin"`
+		Version         string `json:"version,omitempty"`
+		HasPassword     bool   `json:"has_password"`
+		PasswordlessSec int    `json:"passwordless_sec,omitempty"`
 		DurationSec    int    `json:"duration_sec"`
 		RemoteAddr     string `json:"remote_addr"`
 		ActiveTargetID string `json:"active_target_id"`
@@ -1268,16 +1276,24 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 			mons = 1
 		}
 
+		pwlessSec := 0
+		if !p.PasswordlessUntil.IsZero() {
+			if rem := int(time.Until(p.PasswordlessUntil).Seconds()); rem > 0 {
+				pwlessSec = rem
+			}
+		}
+
 		peerList = append(peerList, PeerInfo{
-			ID:             p.ID,
-			Alias:          p.Alias,
-			Monitors:       mons,
-			MAC:            p.MAC,
-			IsHost:         p.IsHost,
-			IsAdmin:        p.IsAdmin,
-			Version:        p.Version,
-			HasPassword:    p.Password != "",
-			DurationSec:    int(time.Since(p.ConnectedAt).Seconds()),
+			ID:              p.ID,
+			Alias:           p.Alias,
+			Monitors:        mons,
+			MAC:             p.MAC,
+			IsHost:          p.IsHost,
+			IsAdmin:         p.IsAdmin,
+			Version:         p.Version,
+			HasPassword:     p.Password != "" && pwlessSec == 0,
+			PasswordlessSec: pwlessSec,
+			DurationSec:     int(time.Since(p.ConnectedAt).Seconds()),
 			RemoteAddr:     p.RemoteAddr,
 			ActiveTargetID: p.ActiveTargetID,
 			Blocked:        p.Blocked,
@@ -1557,6 +1573,69 @@ func resolveDownloadExePath() string {
 		}
 	}
 	return ""
+}
+
+// HandlePower sends a reboot or shutdown command directly to an online host after verifying its password.
+func (s *Server) HandlePower(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ID       string `json:"id"`
+		Action   string `json:"action"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		http.Error(w, "Requisição inválida", http.StatusBadRequest)
+		return
+	}
+	if req.Action != "reboot" && req.Action != "shutdown" {
+		http.Error(w, "Ação inválida (permitido apenas reboot ou shutdown)", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.RLock()
+	peer, exists := s.peers[req.ID]
+	s.mu.RUnlock()
+	if !exists || !peer.IsHost {
+		http.Error(w, "Dispositivo host não encontrado ou offline", http.StatusNotFound)
+		return
+	}
+
+	isPasswordless := !peer.PasswordlessUntil.IsZero() && time.Now().Before(peer.PasswordlessUntil)
+	if peer.Password != "" && !isPasswordless {
+		if req.Password == "" || subtle.ConstantTimeCompare([]byte(peer.Password), []byte(req.Password)) != 1 {
+			s.addLog("Tentativa de comando de energia (%s) rejeitada para Host %s: senha incorreta", req.Action, req.ID)
+			http.Error(w, "Senha do computador incorreta", http.StatusForbidden)
+			return
+		}
+	}
+
+	peer.mu.Lock()
+	err := peer.Conn.WriteJSON(protocol.SignalingMessage{
+		Action:   protocol.ActionPower,
+		Message:  req.Action,
+		Password: req.Password,
+	})
+	peer.mu.Unlock()
+	if err != nil {
+		http.Error(w, "Falha ao enviar comando ao dispositivo", http.StatusBadGateway)
+		return
+	}
+
+	s.addLog("Comando de energia (%s) enviado ao Host %s (%s) pelo painel web", req.Action, peer.Alias, req.ID)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status": "ok",
+		"id":     req.ID,
+		"action": req.Action,
+	})
 }
 
 // ExeReleaseInfo describes the downloadable Windows client binary metadata.

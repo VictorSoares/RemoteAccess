@@ -25,6 +25,7 @@ const (
 	ActionAccept          = "accept"
 	ActionReject          = "reject"
 	ActionUpdate          = "update"
+	ActionPower           = "power"
 )
 
 // SessionPermissions defines features permitted by the host during interactive attended sessions
@@ -41,9 +42,10 @@ type SignalingMessage struct {
 	Alias       string              `json:"alias,omitempty"`
 	Monitors    int                 `json:"monitors,omitempty"`
 	MAC         string              `json:"mac,omitempty"`
-	IsAdmin     bool                `json:"is_admin,omitempty"`
-	Version     string              `json:"version,omitempty"`
-	TargetID    string              `json:"targetId,omitempty"`
+	IsAdmin      bool                `json:"is_admin,omitempty"`
+	Version      string              `json:"version,omitempty"`
+	Passwordless bool                `json:"passwordless,omitempty"`
+	TargetID     string              `json:"targetId,omitempty"`
 	HostID      string              `json:"host_id,omitempty"`
 	Password    string              `json:"password,omitempty"`
 	SDP         string              `json:"sdp,omitempty"`

@@ -61,8 +61,10 @@ type LocalServer struct {
 	chatMu             sync.Mutex
 	OnBeforeUpdateExit func()
 	sessionToken   string
-	pendingMu      sync.Mutex
-	pendingRequest *PendingIncomingRequest
+	pendingMu         sync.Mutex
+	pendingRequest    *PendingIncomingRequest
+	passwordlessUntil time.Time
+	passwordlessTimer *time.Timer
 }
 
 func (s *LocalServer) writeCloudJSON(msg protocol.SignalingMessage) error {
@@ -198,9 +200,11 @@ func (s *LocalServer) Start(port int) error {
 	mux.HandleFunc("/api/block", s.Signaling.HandleBlockPeer)
 	mux.HandleFunc("/api/kick", s.Signaling.HandleKick)
 	mux.HandleFunc("/api/wol", s.Signaling.HandleWoL)
+	mux.HandleFunc("/api/power", s.Signaling.HandlePower)
 	mux.HandleFunc("/api/auth", s.Signaling.HandleAuth)
 
 	mux.HandleFunc("/api/host-info", s.handleHostInfo)
+	mux.HandleFunc("/api/host-passwordless", s.handleHostPasswordless)
 	mux.HandleFunc("/api/set-alias", s.handleSetAlias)
 	mux.HandleFunc("/api/set-password", s.handleSetPassword)
 	mux.HandleFunc("/api/set-signaling", s.handleSetSignaling)
@@ -686,9 +690,101 @@ func (s *LocalServer) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		"save_log_file": s.Config.Data.SaveLogFile,
 		"cloud_status":  s.cloudStatus,
 		"mac":           wol.GetPrimaryMACAddress(),
-		"is_admin":      config.IsAdmin(),
-		"is_installed":  config.IsInstalled(),
-		"elevation":     elevation.GetStatus(),
+		"is_admin":                  config.IsAdmin(),
+		"is_installed":              config.IsInstalled(),
+		"elevation":                 elevation.GetStatus(),
+		"passwordless_remaining_sec": s.passwordlessRemainingSec(),
+	})
+}
+
+func (s *LocalServer) isPasswordlessActive() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.passwordlessUntil.IsZero() && time.Now().Before(s.passwordlessUntil)
+}
+
+func (s *LocalServer) passwordlessRemainingSec() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.passwordlessUntil.IsZero() {
+		return 0
+	}
+	rem := int(time.Until(s.passwordlessUntil).Seconds())
+	if rem < 0 {
+		return 0
+	}
+	return rem
+}
+
+func (s *LocalServer) syncRegistrationToCloud() {
+	s.mu.RLock()
+	hostID := s.Config.Data.ID
+	hostAlias := s.Config.Data.Alias
+	hostPwd := s.Config.Data.Password
+	pwless := !s.passwordlessUntil.IsZero() && time.Now().Before(s.passwordlessUntil)
+	s.mu.RUnlock()
+
+	_ = s.writeCloudJSON(protocol.SignalingMessage{
+		Action:       protocol.ActionRegister,
+		ID:           hostID,
+		Alias:        hostAlias,
+		Password:     hostPwd,
+		Monitors:     capture.GetNumDisplays(),
+		MAC:          wol.GetPrimaryMACAddress(),
+		IsAdmin:      config.IsAdmin(),
+		Version:      protocol.AppVersion,
+		Passwordless: pwless,
+	})
+}
+
+func (s *LocalServer) handleHostPasswordless(w http.ResponseWriter, r *http.Request) {
+	if !s.validateLocalRequest(r) {
+		http.Error(w, "Acesso não autorizado", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		Enable bool `json:"enable"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	if s.passwordlessTimer != nil {
+		s.passwordlessTimer.Stop()
+		s.passwordlessTimer = nil
+	}
+	remaining := 0
+	if req.Enable {
+		s.passwordlessUntil = time.Now().Add(60 * time.Second)
+		remaining = 60
+		s.passwordlessTimer = time.AfterFunc(60*time.Second, func() {
+			s.mu.Lock()
+			s.passwordlessUntil = time.Time{}
+			s.passwordlessTimer = nil
+			s.mu.Unlock()
+			log.Printf("[Segurança] Janela de acesso livre sem senha (1 min) expirada; senha fixa reativada.")
+			s.syncRegistrationToCloud()
+		})
+		log.Printf("[Segurança] Acesso livre sem senha ATIVADO localmente por 60 segundos.")
+	} else {
+		s.passwordlessUntil = time.Time{}
+		log.Printf("[Segurança] Acesso livre sem senha CANCELADO manualmente.")
+	}
+	s.mu.Unlock()
+
+	s.syncRegistrationToCloud()
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":                     "ok",
+		"passwordless_remaining_sec": remaining,
 	})
 }
 
@@ -724,9 +820,10 @@ func (s *LocalServer) handleSetAlias(w http.ResponseWriter, r *http.Request) {
 			Alias:    cleanAlias,
 			Password: hostPwd,
 			Monitors: capture.GetNumDisplays(),
-			MAC:      wol.GetPrimaryMACAddress(),
-			IsAdmin:  config.IsAdmin(),
-			Version:  protocol.AppVersion,
+			MAC:          wol.GetPrimaryMACAddress(),
+			IsAdmin:      config.IsAdmin(),
+			Version:      protocol.AppVersion,
+			Passwordless: s.isPasswordlessActive(),
 		})
 	}
 
@@ -802,9 +899,10 @@ func (s *LocalServer) handleSetPassword(w http.ResponseWriter, r *http.Request) 
 			Alias:    hostAlias,
 			Password: req.Password,
 			Monitors: capture.GetNumDisplays(),
-			MAC:      wol.GetPrimaryMACAddress(),
-			IsAdmin:  config.IsAdmin(),
-			Version:  protocol.AppVersion,
+			MAC:          wol.GetPrimaryMACAddress(),
+			IsAdmin:      config.IsAdmin(),
+			Version:      protocol.AppVersion,
+			Passwordless: s.isPasswordlessActive(),
 		})
 	}
 
@@ -914,9 +1012,10 @@ func (s *LocalServer) cloudSignalingLoop() {
 			Alias:    hostAlias,
 			Password: hostPwd,
 			Monitors: numDisplays,
-			MAC:      primaryMAC,
-			IsAdmin:  isAdmin,
-			Version:  protocol.AppVersion,
+			MAC:          primaryMAC,
+			IsAdmin:      isAdmin,
+			Version:      protocol.AppVersion,
+			Passwordless: s.isPasswordlessActive(),
 		})
 		if err != nil {
 			conn.Close()
@@ -1011,7 +1110,7 @@ func (s *LocalServer) handleSignalingMessage(conn *websocket.Conn, msg protocol.
 		// Validação local adicional de segurança (Defense-in-Depth):
 		// O Host só aceita ActionConnect se a senha local coincidir (acesso desassistido) OU
 		// se houver concessão explícita de permissões concedida pelo usuário na tela (acesso assistido)
-		if s.Config.Data.Password != "" {
+		if s.Config.Data.Password != "" && !s.isPasswordlessActive() {
 			hasValidPwd := msg.Password != "" && subtle.ConstantTimeCompare([]byte(s.Config.Data.Password), []byte(msg.Password)) == 1
 			hasExplicitApproval := msg.Permissions != nil
 			if !hasValidPwd && !hasExplicitApproval {
@@ -1158,6 +1257,25 @@ func (s *LocalServer) handleSignalingMessage(conn *websocket.Conn, msg protocol.
 	case protocol.ActionUpdate:
 		log.Printf("[AutoUpdate] Comando de atualização recebido do servidor de sinalização")
 		go s.TriggerSelfUpdate()
+
+	case protocol.ActionPower:
+		action := strings.TrimSpace(msg.Message)
+		if action != elevation.ActionReboot && action != elevation.ActionShutdown {
+			log.Printf("[Segurança] ActionPower ignorado: ação inválida %q", action)
+			return
+		}
+		if s.Config.Data.Password != "" && !s.isPasswordlessActive() {
+			if msg.Password == "" || subtle.ConstantTimeCompare([]byte(s.Config.Data.Password), []byte(msg.Password)) != 1 {
+				log.Printf("[Segurança] ActionPower (%s) rejeitado: senha local não coincide", action)
+				return
+			}
+		}
+		log.Printf("[Host] Comando remoto de energia recebido via sinalização: %s", action)
+		go func(act string) {
+			if err := elevation.ExecutePowerAction(act); err != nil {
+				log.Printf("[Host] Falha ao executar %s: %v", act, err)
+			}
+		}(action)
 	}
 }
 

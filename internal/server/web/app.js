@@ -458,6 +458,9 @@ async function fetchHostInfo() {
     myHostInfo.autoStart = data.auto_start;
     myHostInfo.signalingURL = data.signaling_url || '';
     myHostInfo.cloudStatus = data.cloud_status || 'local';
+    if (typeof updatePasswordlessUI === 'function') {
+      updatePasswordlessUI(data.passwordless_remaining_sec || 0);
+    }
     
     document.getElementById('my-id').innerText = formatID(data.id);
     const aliasEl = document.getElementById('my-alias');
@@ -1297,6 +1300,64 @@ async function openCustomPasswordModal() {
     }
   } catch (err) {
     await showModalAlert('Erro', 'Erro ao salvar nova senha.', '❌');
+  }
+}
+
+let hostPasswordlessRemaining = 0;
+let hostPasswordlessInterval = null;
+
+function renderHostPasswordlessButton() {
+  const btn = document.getElementById('btn-host-passwordless');
+  if (!btn) return;
+  if (hostPasswordlessRemaining > 0) {
+    btn.innerText = '🔓 Acesso Livre: ' + hostPasswordlessRemaining + 's (Clique para bloquear)';
+    btn.style.background = 'rgba(16, 185, 129, 0.22)';
+    btn.style.color = '#6ee7b7';
+    btn.style.borderColor = 'rgba(16, 185, 129, 0.45)';
+  } else {
+    btn.innerText = '🔓 Liberar Sem Senha (1 min)';
+    btn.style.background = 'rgba(245, 158, 11, 0.16)';
+    btn.style.color = '#fcd34d';
+    btn.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+  }
+}
+
+function updatePasswordlessUI(seconds) {
+  hostPasswordlessRemaining = Math.max(0, parseInt(seconds || 0, 10));
+  if (hostPasswordlessInterval) {
+    clearInterval(hostPasswordlessInterval);
+    hostPasswordlessInterval = null;
+  }
+  renderHostPasswordlessButton();
+  if (hostPasswordlessRemaining > 0) {
+    hostPasswordlessInterval = setInterval(() => {
+      hostPasswordlessRemaining = Math.max(0, hostPasswordlessRemaining - 1);
+      renderHostPasswordlessButton();
+      if (hostPasswordlessRemaining <= 0) {
+        clearInterval(hostPasswordlessInterval);
+        hostPasswordlessInterval = null;
+      }
+    }, 1000);
+  }
+}
+
+async function toggleHostPasswordless() {
+  const enable = hostPasswordlessRemaining <= 0;
+  try {
+    const res = await fetch('/api/host-passwordless', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable })
+    });
+    if (!res.ok) {
+      const msg = await res.text();
+      await showModalAlert('Erro', msg || 'Falha ao alterar liberação temporária.', '❌');
+      return;
+    }
+    const data = await res.json();
+    updatePasswordlessUI(data.passwordless_remaining_sec || 0);
+  } catch (err) {
+    await showModalAlert('Erro', 'Falha de comunicação ao alterar liberação temporária.', '❌');
   }
 }
 

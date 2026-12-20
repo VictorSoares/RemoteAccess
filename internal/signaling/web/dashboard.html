@@ -2204,6 +2204,9 @@
 
             const monCount = p.monitors || 1;
             const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
+            const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
+              ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);" title="Acesso temporário sem senha liberado no PC">🔓 Livre (' + p.passwordless_sec + 's)</span>'
+              : '';
             const latestVer = data.latest_version || '1.0.0';
             let verBadge = '';
             if (p.is_host) {
@@ -2215,7 +2218,7 @@
                 verBadge = '<span class="badge-type" style="background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);" title="Versão antiga sem suporte a auto-update">legado</span>';
               }
             }
-            const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + verBadge + monBadge + '</div>';
+            const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + verBadge + pwlessBadge + monBadge + '</div>';
 
             let statusHtml = '<span style="color: #4ade80; font-weight: 700;">🟢 Disponível</span>';
             if (p.blocked) {
@@ -2244,6 +2247,9 @@
               } else {
                 actionsHtml += '<button class="btn-action" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', true)">🔒 Bloquear</button>';
               }
+              const hostLabel = (p.alias || p.id).replace(/'/g, "\\'");
+              actionsHtml += '<button class="btn-action" style="background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar este computador">🔄 Reiniciar</button>';
+              actionsHtml += '<button class="btn-action" style="background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar este computador">🛑 Desligar</button>';
             }
             actionsHtml += '<button class="btn-action btn-kill" onclick="kickPeer(\'' + p.id + '\')">🛑 Kill</button>';
 
@@ -2421,6 +2427,52 @@
         refreshData();
       } catch (err) {
         await showModalAlert('Erro', 'Erro ao desconectar dispositivo.', '❌');
+      }
+    }
+
+    async function triggerPeerPower(id, alias, hasPassword, action) {
+      const isReboot = action === 'reboot';
+      const title = isReboot ? 'Reiniciar Computador' : 'Desligar Computador';
+      const icon = isReboot ? '🔄' : '🛑';
+      const btnText = isReboot ? 'Reiniciar Agora' : 'Desligar PC';
+      let pwd = '';
+
+      if (hasPassword) {
+        const desc = isReboot
+          ? 'Informe a senha de acesso do computador ' + alias + ' (' + formatID(id) + ') para REINICIÁ-LO em 5 segundos:'
+          : 'Informe a senha de acesso do computador ' + alias + ' (' + formatID(id) + ') para DESLIGÁ-LO:';
+        pwd = await showModalPrompt(title, desc, '', icon, btnText, 'Cancelar', 'password');
+        if (pwd === null) return;
+      } else {
+        const desc = isReboot
+          ? 'Deseja realmente REINICIAR o computador ' + alias + ' (' + formatID(id) + ')?'
+          : 'Deseja realmente DESLIGAR o computador ' + alias + ' (' + formatID(id) + ')?';
+        const ok = await showModalConfirm(title, desc, icon, btnText, 'Cancelar');
+        if (!ok) return;
+      }
+
+      try {
+        const res = await fetch('/api/power', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': adminKey
+          },
+          body: JSON.stringify({ id: id, action: action, password: pwd })
+        });
+        if (!res.ok) {
+          const msg = await res.text();
+          await showModalAlert('Erro', msg || 'Falha ao enviar comando de energia.', '❌');
+          return;
+        }
+        await showModalAlert(
+          'Comando Enviado',
+          (isReboot ? 'Reinicialização' : 'Desligamento') + ' enviado para ' + alias + '.',
+          icon
+        );
+        refreshData();
+      } catch (err) {
+        await showModalAlert('Erro', 'Erro de comunicação ao enviar comando de energia.', '❌');
       }
     }
 
