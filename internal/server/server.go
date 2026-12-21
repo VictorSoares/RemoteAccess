@@ -61,10 +61,12 @@ type LocalServer struct {
 	chatMu             sync.Mutex
 	OnBeforeUpdateExit func()
 	sessionToken   string
-	pendingMu         sync.Mutex
-	pendingRequest    *PendingIncomingRequest
-	passwordlessUntil time.Time
-	passwordlessTimer *time.Timer
+	pendingMu          sync.Mutex
+	pendingRequest     *PendingIncomingRequest
+	passwordlessUntil  time.Time
+	passwordlessTimer  *time.Timer
+	pendingUpdateRetry bool
+	lastUpdateError    string
 }
 
 func (s *LocalServer) writeCloudJSON(msg protocol.SignalingMessage) error {
@@ -507,6 +509,8 @@ func (s *LocalServer) handleKickSession(w http.ResponseWriter, r *http.Request) 
 	s.chatMsgs = nil
 	s.chatMu.Unlock()
 
+	s.triggerPendingUpdateIfNeeded()
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"status": "ok",
@@ -694,7 +698,14 @@ func (s *LocalServer) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		"is_installed":              config.IsInstalled(),
 		"elevation":                 elevation.GetStatus(),
 		"passwordless_remaining_sec": s.passwordlessRemainingSec(),
+		"update_error":              s.getLastUpdateError(),
 	})
+}
+
+func (s *LocalServer) getLastUpdateError() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lastUpdateError
 }
 
 func (s *LocalServer) isPasswordlessActive() bool {
@@ -1253,6 +1264,7 @@ func (s *LocalServer) handleSignalingMessage(conn *websocket.Conn, msg protocol.
 		s.chatMu.Lock()
 		s.chatMsgs = nil
 		s.chatMu.Unlock()
+		s.triggerPendingUpdateIfNeeded()
 
 	case protocol.ActionUpdate:
 		log.Printf("[AutoUpdate] Comando de atualização recebido do servidor de sinalização")
@@ -1285,6 +1297,18 @@ func (s *LocalServer) hasActiveHostSession() bool {
 	return s.hostSession != nil
 }
 
+func (s *LocalServer) triggerPendingUpdateIfNeeded() {
+	s.mu.RLock()
+	retry := s.pendingUpdateRetry
+	s.mu.RUnlock()
+	if retry && !s.hasActiveHostSession() {
+		go func() {
+			time.Sleep(2 * time.Second)
+			s.TriggerSelfUpdate()
+		}()
+	}
+}
+
 // TriggerSelfUpdate checks the signaling server for a newer Windows binary and applies it if idle.
 func (s *LocalServer) TriggerSelfUpdate() {
 	s.mu.RLock()
@@ -1295,11 +1319,30 @@ func (s *LocalServer) TriggerSelfUpdate() {
 	if sigURL == "" {
 		return
 	}
+	if s.hasActiveHostSession() {
+		s.mu.Lock()
+		s.pendingUpdateRetry = true
+		s.mu.Unlock()
+		log.Printf("[AutoUpdate] Sessão remota ativa; atualização agendada para após o encerramento.")
+		return
+	}
 	updated, err := updater.CheckAndApply(sigURL, s.hasActiveHostSession, onExit)
 	if err != nil {
 		log.Printf("[AutoUpdate] %v", err)
+		s.mu.Lock()
+		if strings.Contains(err.Error(), "sessao remota ativa") {
+			s.pendingUpdateRetry = true
+		} else {
+			s.pendingUpdateRetry = false
+			s.lastUpdateError = err.Error()
+		}
+		s.mu.Unlock()
 		return
 	}
+	s.mu.Lock()
+	s.pendingUpdateRetry = false
+	s.lastUpdateError = ""
+	s.mu.Unlock()
 	if updated {
 		log.Printf("[AutoUpdate] Atualização aplicada com sucesso")
 	}
@@ -1313,12 +1356,16 @@ func (s *LocalServer) autoUpdateLoop() {
 	}
 	s.TriggerSelfUpdate()
 
-	ticker := time.NewTicker(6 * time.Hour)
-	defer ticker.Stop()
+	regularTicker := time.NewTicker(6 * time.Hour)
+	retryTicker := time.NewTicker(30 * time.Second)
+	defer regularTicker.Stop()
+	defer retryTicker.Stop()
 	for {
 		select {
-		case <-ticker.C:
+		case <-regularTicker.C:
 			s.TriggerSelfUpdate()
+		case <-retryTicker.C:
+			s.triggerPendingUpdateIfNeeded()
 		case <-s.stopCloud:
 			return
 		}

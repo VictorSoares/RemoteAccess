@@ -1600,6 +1600,14 @@ func (s *Server) HandlePower(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	clientIP := getClientIP(r)
+	if s.isRateLimited(clientIP, req.ID) {
+		rem := s.rateLimitRemaining(clientIP, req.ID)
+		s.addLog("Comando de energia (%s) bloqueado por rate-limit para Host %s (IP %s, resta %v)", req.Action, req.ID, clientIP, rem)
+		http.Error(w, fmt.Sprintf("Muitas tentativas com senha incorreta. Aguarde %s para tentar novamente.", formatDuration(rem)), http.StatusTooManyRequests)
+		return
+	}
+
 	s.mu.RLock()
 	peer, exists := s.peers[req.ID]
 	s.mu.RUnlock()
@@ -1611,10 +1619,17 @@ func (s *Server) HandlePower(w http.ResponseWriter, r *http.Request) {
 	isPasswordless := !peer.PasswordlessUntil.IsZero() && time.Now().Before(peer.PasswordlessUntil)
 	if peer.Password != "" && !isPasswordless {
 		if req.Password == "" || subtle.ConstantTimeCompare([]byte(peer.Password), []byte(req.Password)) != 1 {
+			s.recordFailedAttempt(clientIP, req.ID)
 			s.addLog("Tentativa de comando de energia (%s) rejeitada para Host %s: senha incorreta", req.Action, req.ID)
-			http.Error(w, "Senha do computador incorreta", http.StatusForbidden)
+			errMsg := "Senha do computador incorreta"
+			if s.isRateLimited(clientIP, req.ID) {
+				rem := s.rateLimitRemaining(clientIP, req.ID)
+				errMsg = fmt.Sprintf("Senha incorreta. Muitas tentativas incorretas; aguarde %s.", formatDuration(rem))
+			}
+			http.Error(w, errMsg, http.StatusForbidden)
 			return
 		}
+		s.resetFailedAttempts(clientIP, req.ID)
 	}
 
 	peer.mu.Lock()
@@ -1656,6 +1671,13 @@ var (
 )
 
 func getExeReleaseInfo() ExeReleaseInfo {
+	if customURL := strings.TrimSpace(os.Getenv("REMOTEACCESS_DOWNLOAD_URL")); customURL != "" {
+		return ExeReleaseInfo{
+			Available:   true,
+			Version:     protocol.AppVersion,
+			DownloadURL: customURL,
+		}
+	}
 	exePath := resolveDownloadExePath()
 	if exePath == "" {
 		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
@@ -1769,10 +1791,15 @@ func (s *Server) HandleUpdatePeers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleDownloadExe serves the Windows client binary for direct sharing via the web portal.
+// HandleDownloadExe serves the Windows client binary (or redirects to REMOTEACCESS_DOWNLOAD_URL if configured).
 func (s *Server) HandleDownloadExe(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if customURL := strings.TrimSpace(os.Getenv("REMOTEACCESS_DOWNLOAD_URL")); customURL != "" {
+		http.Redirect(w, r, customURL, http.StatusFound)
 		return
 	}
 
