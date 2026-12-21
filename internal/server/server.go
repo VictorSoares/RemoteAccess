@@ -971,7 +971,23 @@ func (s *LocalServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+func nextReconnectDelay(attempt int) time.Duration {
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt > 4 {
+		attempt = 4
+	}
+	base := time.Duration(4*(1<<attempt)) * time.Second
+	if base > 60*time.Second {
+		base = 60 * time.Second
+	}
+	jitter := time.Duration(time.Now().UnixNano()%2000) * time.Millisecond
+	return base + jitter
+}
+
 func (s *LocalServer) cloudSignalingLoop() {
+	retryAttempt := 0
 	for {
 		s.mu.RLock()
 		targetURL := s.Config.Data.SignalingURL
@@ -981,7 +997,11 @@ func (s *LocalServer) cloudSignalingLoop() {
 			s.mu.Lock()
 			s.cloudStatus = "local"
 			s.mu.Unlock()
-			time.Sleep(2 * time.Second)
+			select {
+			case <-time.After(2 * time.Second):
+			case <-s.stopCloud:
+				return
+			}
 			continue
 		}
 
@@ -994,13 +1014,20 @@ func (s *LocalServer) cloudSignalingLoop() {
 		log.Printf("[Nuvem] Conectando a %s ...", targetURL)
 		conn, _, err := websocket.DefaultDialer.Dial(targetURL, nil)
 		if err != nil {
-			log.Printf("[Nuvem] Falha ao conectar: %v. Tentando novamente em 4s...", err)
+			delay := nextReconnectDelay(retryAttempt)
+			retryAttempt++
+			log.Printf("[Nuvem] Falha ao conectar: %v. Tentando novamente em %s...", err, delay.Round(time.Second))
 			s.mu.Lock()
 			s.cloudStatus = "error"
 			s.mu.Unlock()
-			time.Sleep(4 * time.Second)
+			select {
+			case <-time.After(delay):
+			case <-s.stopCloud:
+				return
+			}
 			continue
 		}
+		retryAttempt = 0
 
 		s.cloudWsMu.Lock()
 		s.cloudWS = conn
