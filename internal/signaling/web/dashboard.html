@@ -109,7 +109,7 @@
       box-shadow: 0 0 8px #10b981;
     }
     main {
-      max-width: 1380px;
+      max-width: 1440px;
       width: 100%;
       margin: 1.5rem auto 2.5rem;
       padding: 0 1.25rem;
@@ -161,8 +161,9 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
       margin-bottom: 1.15rem;
-      gap: 1rem;
+      gap: 0.75rem 1rem;
     }
     .panel-title {
       font-size: 1.12rem;
@@ -175,17 +176,17 @@
     }
     th {
       text-align: left;
-      padding: 0.65rem 0.75rem;
+      padding: 0.55rem 0.6rem;
       border-bottom: 1px solid var(--border);
       color: var(--text-muted);
       font-weight: 700;
       font-size: 0.72rem;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       white-space: nowrap;
     }
     td {
-      padding: 0.65rem 0.75rem;
+      padding: 0.55rem 0.6rem;
       border-bottom: 1px solid rgba(255, 255, 255, 0.07);
       vertical-align: middle;
     }
@@ -266,8 +267,13 @@
       display: flex;
       align-items: center;
       justify-content: flex-end;
-      gap: 0.35rem;
-      white-space: nowrap;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+    }
+    .btn-icon-compact {
+      padding: 0.32rem 0.48rem !important;
+      font-size: 0.78rem !important;
+      line-height: 1;
     }
     .btn-action {
       border: none;
@@ -2240,18 +2246,18 @@
             if (p.is_host) {
               actionsHtml += '<button class="btn-action btn-connect-direct" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>';
               if (p.mac) {
-                actionsHtml += '<button class="btn-action" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + (p.alias || p.id) + '\')" title="Disparar pacote Magic Packet Wake-on-LAN">⚡ WoL</button>';
+                actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + (p.alias || p.id) + '\')" title="Ligar via Wake-on-LAN (WoL)">⚡</button>';
               }
               if (p.blocked) {
-                actionsHtml += '<button class="btn-action" style="background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', false)">🔓 Desbloquear</button>';
+                actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', false)" title="Desbloquear dispositivo">🔓</button>';
               } else {
-                actionsHtml += '<button class="btn-action" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', true)">🔒 Bloquear</button>';
+                actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', true)" title="Bloquear dispositivo">🔒</button>';
               }
               const hostLabel = (p.alias || p.id).replace(/'/g, "\\'");
-              actionsHtml += '<button class="btn-action" style="background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar este computador">🔄 Reiniciar</button>';
-              actionsHtml += '<button class="btn-action" style="background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar este computador">🛑 Desligar</button>';
+              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar este computador (exige senha)">🔄</button>';
+              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar este computador (exige senha)">⏻</button>';
             }
-            actionsHtml += '<button class="btn-action btn-kill" onclick="kickPeer(\'' + p.id + '\')">🛑 Kill</button>';
+            actionsHtml += '<button class="btn-action btn-icon-compact btn-kill" onclick="kickPeer(\'' + p.id + '\')" title="Encerrar conexão (Kill)">✕</button>';
 
             const macDisplay = p.mac ? '<div style="font-size: 0.72rem; color: #38bdf8; font-weight: 600;">⚡ ' + p.mac + '</div>' : '';
 
