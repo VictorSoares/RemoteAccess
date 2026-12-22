@@ -107,7 +107,159 @@
       border-radius: 50%;
       background: #10b981;
       box-shadow: 0 0 8px #10b981;
+      position: relative;
     }
+    .dot::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
+      border: 1.5px solid #10b981;
+      animation: statusPing 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+    @keyframes statusPing {
+      75%, 100% { transform: scale(2); opacity: 0; }
+    }
+    @keyframes bentoFadeUp {
+      from { opacity: 0; transform: translateY(10px) scale(0.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .bento-enter {
+      animation: bentoFadeUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bento-enter, .dot::after { animation: none !important; transition: none !important; }
+    }
+    /* Bento Grid Layout */
+    .bento-hero {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 0.9rem;
+    }
+    @media (max-width: 1024px) {
+      .bento-hero { grid-template-columns: 1fr; }
+    }
+    .bento-tile {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.1rem 1.25rem;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .bento-tile:hover {
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+    .bento-metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.75rem;
+    }
+    .bento-metric-btn {
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-family: inherit;
+      color: inherit;
+    }
+    .bento-metric-btn:hover {
+      transform: translateY(-2px);
+      border-color: rgba(59, 130, 246, 0.45);
+    }
+    .bento-tabs {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .bento-tabs::-webkit-scrollbar { display: none; }
+    .bento-tab-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+      font-weight: 700;
+      padding: 0.6rem 0.95rem;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+    .bento-tab-btn:hover { color: #fff; }
+    .bento-tab-btn.active {
+      color: #fff;
+      border-bottom-color: var(--accent);
+    }
+    .bento-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+    }
+    .bento-filter-chip {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 0.35rem 0.75rem;
+      border-radius: 8px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .bento-filter-chip.active {
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      border-color: rgba(59, 130, 246, 0.45);
+    }
+    .bento-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 0.9rem;
+    }
+    .bento-pc-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.85rem;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .bento-pc-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(59, 130, 246, 0.45);
+    }
+    .bento-pc-meta {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.5rem;
+      padding: 0.5rem 0.65rem;
+      border-radius: 10px;
+      background: rgba(8, 12, 20, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+    .bento-actions-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      background: rgba(8, 12, 20, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 0.18rem;
+    }
+    .btn-action:active { transform: scale(0.97); }
     main {
       max-width: 1440px;
       width: 100%;
@@ -1121,140 +1273,141 @@
   </header>
 
   <main>
-    <!-- Stats Row -->
-    <div class="stats-grid">
-      <div class="stat-card">
-        <span class="stat-label">🖥️ Computadores Registrados</span>
-        <span id="stat-hosts" class="stat-val">0</span>
-        <span class="stat-hint">Hosts com ID fixo online</span>
-      </div>
-
-      <div class="stat-card">
-        <span class="stat-label">🚀 Conexões Ativas</span>
-        <span id="stat-sessions" class="stat-val">0</span>
-        <span class="stat-hint">Sessões remotas em andamento</span>
-      </div>
-
-      <div class="stat-card">
-        <span class="stat-label">⏱️ Uptime do Cluster</span>
-        <span id="stat-uptime" class="stat-val" style="font-size: 1.4rem;">00:00:00</span>
-        <span class="stat-hint">Tempo sem reinicializações</span>
-      </div>
-
-      <div class="stat-card">
-        <span class="stat-label">📊 Pacotes Trafegados</span>
-        <span id="stat-packets" class="stat-val">0</span>
-        <span class="stat-hint">Mensagens relay e signaling</span>
-      </div>
-    </div>
-
-    <!-- Recent Hosts / Address Book Section -->
-    <div class="panel" id="dashboard-recent-section" style="display: none;">
-      <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+    <!-- BENTO HERO GRID -->
+    <section class="bento-hero">
+      <!-- Left Tile: Conexão Rápida + Recentes -->
+      <div class="bento-tile bento-enter" style="display: flex; flex-direction: column; justify-content: space-between; gap: 0.85rem;">
         <div>
-          <h2 class="panel-title">⭐ Livro de Endereços & Recentes</h2>
-          <span style="font-size: 0.82rem; color: var(--text-muted);">Acesso rápido com 1 clique aos seus computadores favoritos e acessados recentemente.</span>
-        </div>
-        <label style="font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px; cursor: pointer;">
-          <input type="checkbox" id="chk-dashboard-save-passwords" onchange="toggleDashboardSavePasswords(this.checked)">
-          Lembrar senhas
-        </label>
-      </div>
-      <div id="dashboard-recent-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.75rem; padding: 0.25rem 0;">
-      </div>
-    </div>
-
-    <!-- Quick Connect by ID Bar -->
-    <div class="panel" style="background: linear-gradient(135deg, rgba(30, 41, 59, 0.75) 0%, rgba(15, 23, 42, 0.85) 100%); border: 1px solid rgba(59, 130, 246, 0.35); box-shadow: 0 8px 24px rgba(0,0,0,0.3); margin-bottom: 1.5rem;">
-      <div class="panel-header" style="margin-bottom: 0.85rem;">
-        <div>
-          <h2 class="panel-title" style="color: #60a5fa; display: flex; align-items: center; gap: 8px;">
-            <span>🚀 Conexão Rápida / Acesso Direto</span>
-            <span style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: rgba(59, 130, 246, 0.2); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); font-weight: 600;">Navegador Web</span>
-          </h2>
-          <span style="font-size: 0.82rem; color: var(--text-muted);">Digite o ID permanente de 6 dígitos e a senha da máquina remota para assumir o controle imediatamente.</span>
-        </div>
-      </div>
-      <form id="quick-connect-form" onsubmit="handleQuickConnect(event)" style="display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end;">
-        <div style="flex: 1; min-width: 180px;">
-          <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 4px;">ID DO COMPUTADOR REMOTO</label>
-          <input type="text" id="qc-target-id" placeholder="Ex: 612 287" maxlength="10" required autocomplete="off"
-            style="width: 100%; padding: 0.65rem 0.9rem; font-size: 1.1rem; font-weight: 800; font-family: var(--font-mono); background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px; color: #38bdf8; letter-spacing: 0.05em; outline: none;"
-            oninput="formatQuickConnectID(this)">
-        </div>
-        <div style="flex: 1; min-width: 180px;">
-          <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 4px;">SENHA DE ACESSO</label>
-          <div style="position: relative;">
-            <input type="password" id="qc-target-pwd" placeholder="Senha da máquina" autocomplete="current-password"
-              style="width: 100%; padding: 0.65rem 2.4rem 0.65rem 0.9rem; font-size: 1rem; font-weight: 700; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px; color: #fff; outline: none;">
-            <button type="button" onclick="toggleQcPwdVisibility()" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; color: #94a3b8; font-size: 1rem;" title="Mostrar/Ocultar Senha">👁️</button>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+            <h2 class="panel-title" style="color: #60a5fa; display: flex; align-items: center; gap: 8px; font-size: 1rem;">
+              <span>🚀 Conexão Rápida</span>
+              <span style="font-size: 0.68rem; padding: 2px 8px; border-radius: 9999px; background: rgba(59, 130, 246, 0.18); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35);">WebRTC P2P</span>
+            </h2>
+            <label style="font-size: 0.72rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="checkbox" id="chk-dashboard-save-passwords" onchange="toggleDashboardSavePasswords(this.checked)">
+              Lembrar senhas
+            </label>
           </div>
+          <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">Digite o ID de 6 dígitos e a senha para assumir o controle ou gerenciar arquivos.</p>
         </div>
-        <div style="display: flex; gap: 0.6rem;">
-          <button type="submit" class="btn-action btn-connect-direct" style="padding: 0.65rem 1.6rem; font-size: 0.95rem; font-weight: 700; height: 42px;">
+
+        <form id="quick-connect-form" onsubmit="handleQuickConnect(event)" style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+          <input type="text" id="qc-target-id" placeholder="ID (ex: 612 287)" maxlength="10" required autocomplete="off"
+            style="flex: 1; min-width: 140px; padding: 0.55rem 0.75rem; font-size: 0.9rem; font-weight: 800; font-family: var(--font-mono); background: rgba(8, 12, 20, 0.85); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px; color: #38bdf8; outline: none;"
+            oninput="formatQuickConnectID(this)">
+          <div style="position: relative; flex: 1; min-width: 140px;">
+            <input type="password" id="qc-target-pwd" placeholder="Senha do PC" autocomplete="current-password"
+              style="width: 100%; padding: 0.55rem 2.1rem 0.55rem 0.75rem; font-size: 0.85rem; font-weight: 600; background: rgba(8, 12, 20, 0.85); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 10px; color: #fff; outline: none;">
+            <button type="button" onclick="toggleQcPwdVisibility()" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; color: #94a3b8; font-size: 0.9rem;" title="Mostrar/Ocultar Senha">👁️</button>
+          </div>
+          <button type="submit" class="btn-action btn-connect-direct" style="padding: 0.55rem 1.05rem; font-size: 0.82rem; border-radius: 10px;">
             🚀 Conectar
           </button>
-          <button type="button" onclick="handleQuickConnectFileManager()" class="btn-action" style="padding: 0.65rem 1.2rem; font-size: 0.95rem; font-weight: 700; height: 42px; background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%); color: #fff;">
+          <button type="button" onclick="handleQuickConnectFileManager()" class="btn-action" style="padding: 0.55rem 0.85rem; font-size: 0.82rem; border-radius: 10px; background: rgba(14, 165, 233, 0.18); color: #7dd3fc; border: 1px solid rgba(14, 165, 233, 0.35);">
             📁 Arquivos
           </button>
-        </div>
-      </form>
-    </div>
+        </form>
 
-    <!-- Active Nodes Table -->
-    <div class="panel">
-      <div class="panel-header">
-        <div>
-          <h2 class="panel-title">🌐 Computadores Online no Cluster</h2>
-          <span style="font-size: 0.82rem; color: var(--text-muted);">Clique em <strong>Acessar</strong> em qualquer máquina para assumir o controle imediatamente sem digitar ID ou senha.</span>
+        <!-- Recent Hosts Strip inside Hero Tile -->
+        <div id="dashboard-recent-section" style="display: none; padding-top: 0.65rem; border-top: 1px solid var(--border);">
+          <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); margin-bottom: 0.45rem;">⭐ Acesso Rápido (Recentes)</div>
+          <div id="dashboard-recent-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.5rem;"></div>
         </div>
-        <button onclick="refreshData()" class="btn-action" style="background: rgba(255,255,255,0.08); color: #fff;">
-          🔄 Atualizar
+      </div>
+
+      <!-- Right Tile: Bento 2x2 Metrics -->
+      <div class="bento-metrics-grid">
+        <button type="button" onclick="switchDashboardTab('pcs'); setPeerFilter('all');" class="bento-tile bento-metric-btn bento-enter" style="animation-delay: 50ms;">
+          <span class="stat-label">🖥️ Hosts Online</span>
+          <span id="stat-hosts" class="stat-val">0</span>
+          <span class="stat-hint" style="color: #4ade80;">Ver todos →</span>
         </button>
+
+        <div class="bento-tile bento-enter" style="animation-delay: 80ms; display: flex; flex-direction: column; justify-content: space-between;">
+          <span class="stat-label">🚀 Sessões Ativas</span>
+          <span id="stat-sessions" class="stat-val">0</span>
+          <span class="stat-hint">WebRTC P2P direto</span>
+        </div>
+
+        <button type="button" onclick="switchDashboardTab('pcs'); setPeerFilter('outdated');" class="bento-tile bento-metric-btn bento-enter" style="animation-delay: 110ms;">
+          <span class="stat-label">⚠️ Desatualizados</span>
+          <span id="stat-outdated" class="stat-val" style="color: #fbbf24;">0</span>
+          <span class="stat-hint" style="color: #fbbf24;">Filtrar legado →</span>
+        </button>
+
+        <div class="bento-tile bento-enter" style="animation-delay: 140ms; display: flex; flex-direction: column; justify-content: space-between;">
+          <span class="stat-label">⏱️ Uptime Cluster</span>
+          <span id="stat-uptime" class="stat-val" style="font-size: 1.3rem;">00:00:00</span>
+          <span class="stat-hint">📊 <span id="stat-packets">0</span> pacotes</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="bento-tabs">
+      <button type="button" id="tab-btn-pcs" class="bento-tab-btn active" onclick="switchDashboardTab('pcs')">
+        🖥️ Computadores (<span id="tab-count-pcs">0</span>)
+      </button>
+      <button type="button" id="tab-btn-history" class="bento-tab-btn" onclick="switchDashboardTab('history')">
+        📜 Histórico de Sessões
+      </button>
+      <button type="button" id="tab-btn-logs" class="bento-tab-btn" onclick="switchDashboardTab('logs')">
+        📋 Logs do Cluster
+      </button>
+    </nav>
+
+    <!-- TAB 1: COMPUTADORES -->
+    <section id="tab-panel-pcs" class="bento-enter" style="display: flex; flex-direction: column; gap: 0.9rem;">
+      <div class="bento-toolbar">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex: 1; min-width: 220px;">
+          <input type="text" id="peers-search-input" oninput="renderPeersView()" placeholder="🔍 Buscar por nome, ID ou IP..."
+            style="width: 240px; max-width: 100%; padding: 0.42rem 0.75rem; font-size: 0.8rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; color: #fff; outline: none;">
+          <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+            <button type="button" id="flt-peer-all" class="bento-filter-chip active" onclick="setPeerFilter('all')">Todos</button>
+            <button type="button" id="flt-peer-outdated" class="bento-filter-chip" onclick="setPeerFilter('outdated')">Desatualizados</button>
+            <button type="button" id="flt-peer-admin" class="bento-filter-chip" onclick="setPeerFilter('admin')">Admin</button>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <div style="display: inline-flex; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 2px;">
+            <button type="button" id="view-mode-cards" class="bento-filter-chip active" style="border: none;" onclick="setPeersViewMode('cards')">Bento Cards</button>
+            <button type="button" id="view-mode-list" class="bento-filter-chip" style="border: none;" onclick="setPeersViewMode('list')">Lista</button>
+          </div>
+          <button onclick="refreshData()" class="btn-action" style="background: rgba(255,255,255,0.08); color: #fff; border-radius: 10px;">
+            🔄 Atualizar
+          </button>
+        </div>
       </div>
 
-      <div style="overflow-x: auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Tipo</th>
-              <th>Nome / Apelido</th>
-              <th>Identificador (ID)</th>
-              <th>Senha Fixa</th>
-              <th>Status</th>
-              <th>Tempo Online</th>
-              <th>IP / Endpoint</th>
-              <th style="text-align: right;">Ações de Controle</th>
-            </tr>
-          </thead>
-          <tbody id="peers-table-body">
-            <tr class="skeleton-row">
-              <td><div class="skeleton skeleton-text" style="width: 32px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 140px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 80px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 90px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 110px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 70px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 100px;"></div></td>
-              <td style="text-align: right;"><div class="skeleton skeleton-text" style="width: 75px; margin-left: auto;"></div></td>
-            </tr>
-            <tr class="skeleton-row">
-              <td><div class="skeleton skeleton-text" style="width: 32px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 120px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 80px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 90px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 95px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 60px;"></div></td>
-              <td><div class="skeleton skeleton-text" style="width: 110px;"></div></td>
-              <td style="text-align: right;"><div class="skeleton skeleton-text" style="width: 75px; margin-left: auto;"></div></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+      <!-- Bento Cards View (Default) -->
+      <div id="peers-cards-grid" class="bento-cards-grid"></div>
 
-    <!-- Session History / Audit Log Table -->
-    <div class="panel">
+      <!-- Compact Table List View -->
+      <div id="peers-list-wrap" class="panel" style="display: none;">
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Tipo</th>
+                <th>Nome / Apelido</th>
+                <th>Identificador (ID)</th>
+                <th>Senha Fixa</th>
+                <th>Status</th>
+                <th>Tempo Online</th>
+                <th>IP / Endpoint</th>
+                <th style="text-align: right;">Ações de Controle</th>
+              </tr>
+            </thead>
+            <tbody id="peers-table-body">
+              <tr><td colspan="8" class="empty-row">Carregando...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: HISTÓRICO -->
+    <div id="tab-panel-history" class="panel bento-enter" style="display: none;">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">📜 Auditoria & Histórico Recente de Sessões</h2>
@@ -1289,8 +1442,8 @@
       </div>
     </div>
 
-    <!-- Live Event Logs Paginados (Retenção 7 Dias) -->
-    <div class="panel fade-in-slow">
+    <!-- TAB 3: LOGS -->
+    <div id="tab-panel-logs" class="panel bento-enter" style="display: none;">
       <div class="panel-header" style="flex-wrap: wrap; gap: 0.85rem;">
         <div style="display: flex; align-items: center; gap: 0.75rem;">
           <h2 class="panel-title">📋 Logs de Eventos do Cluster</h2>
@@ -2186,100 +2339,266 @@
 
         const elHosts = document.getElementById('stat-hosts');
         const elSessions = document.getElementById('stat-sessions');
+        const elOutdated = document.getElementById('stat-outdated');
         const elUptime = document.getElementById('stat-uptime');
         const elPackets = document.getElementById('stat-packets');
+        const elTabCount = document.getElementById('tab-count-pcs');
+
+        const latestVer = data.latest_version || '1.0.0';
+        const peersArr = Array.isArray(data.peers) ? data.peers : [];
+        const outdatedCount = peersArr.filter(p => p.is_host && p.version !== latestVer).length;
+
         if (elHosts) elHosts.innerText = data.host_count || 0;
         if (elSessions) elSessions.innerText = data.active_sessions || 0;
+        if (elOutdated) elOutdated.innerText = outdatedCount;
         if (elUptime) elUptime.innerText = formatDuration(data.uptime_sec || 0);
         if (elPackets) elPackets.innerText = (data.total_packets || 0).toLocaleString();
+        if (elTabCount) elTabCount.innerText = peersArr.length;
 
-        if (!tbody) return;
-        if (!data.peers || data.peers.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Nenhum computador registrado online no momento.</td></tr>';
-        } else {
-          tbody.innerHTML = '';
-          data.peers.forEach(p => {
-            const tr = document.createElement('tr');
-            const typeBadge = p.is_host 
-              ? '<span class="badge-type badge-host">🖥️ HOST</span>' 
-              : '<span class="badge-type badge-client">🚀 CLIENTE</span>';
-
-            const adminBadge = p.is_admin
-              ? '<span class="badge-type badge-admin" style="background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4);" title="Modo Administrador Ativo (Acesso Total a Telas UAC)">🛡️ ADMIN</span>'
-              : '';
-
-            const monCount = p.monitors || 1;
-            const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
-            const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
-              ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);" title="Acesso temporário sem senha liberado no PC">🔓 Livre (' + p.passwordless_sec + 's)</span>'
-              : '';
-            const latestVer = data.latest_version || '1.0.0';
-            let verBadge = '';
-            if (p.is_host) {
-              if (p.version && p.version === latestVer) {
-                verBadge = '<span class="badge-type" style="background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35);" title="Versão atualizada">v' + p.version + '</span>';
-              } else if (p.version) {
-                verBadge = '<span class="badge-type" style="background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35);" title="Desatualizado (atual: v' + latestVer + ')">v' + p.version + '</span>';
-              } else {
-                verBadge = '<span class="badge-type" style="background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);" title="Versão antiga sem suporte a auto-update">legado</span>';
-              }
-            }
-            const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + verBadge + pwlessBadge + monBadge + '</div>';
-
-            let statusHtml = '<span style="color: #4ade80; font-weight: 700;">🟢 Disponível</span>';
-            if (p.blocked) {
-              statusHtml = '<span style="color: #f87171; font-weight: 700;">🚫 Bloqueado</span>';
-            } else if (p.status && p.status.includes('Em Sessão')) {
-              statusHtml = '<span style="color: #f87171; font-weight: 700;">🔴 ' + p.status + '</span>';
-            } else if (p.active_target_id) {
-              statusHtml = '<span style="color: #f87171; font-weight: 700;">🔴 Em Sessão com ' + p.active_target_id + '</span>';
-            }
-
-            let pwdDisplay = '<span style="color: var(--text-muted);">Livre</span>';
-            if (p.has_password) {
-              pwdDisplay = '<span class="pwd-tag" style="letter-spacing: 0.12em; color: #94a3b8;" title="Protegido por senha fixa">••••••••</span>';
-            }
-
-            const aliasDisplay = p.alias ? '<strong style="color: #60a5fa;">' + p.alias + '</strong>' : '<span style="color: var(--text-muted); font-style: italic;">Não definido</span>';
-
-            let actionsHtml = '';
-            if (p.is_host) {
-              actionsHtml += '<button class="btn-action btn-connect-direct" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>';
-              if (p.mac) {
-                actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + (p.alias || p.id) + '\')" title="Ligar via Wake-on-LAN (WoL)">⚡</button>';
-              }
-              if (p.blocked) {
-                actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', false)" title="Desbloquear dispositivo">🔓</button>';
-              } else {
-                actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', true)" title="Bloquear dispositivo">🔒</button>';
-              }
-              const hostLabel = (p.alias || p.id).replace(/'/g, "\\'");
-              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar este computador (exige senha)">🔄</button>';
-              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar este computador (exige senha)">⏻</button>';
-            }
-            actionsHtml += '<button class="btn-action btn-icon-compact btn-kill" onclick="kickPeer(\'' + p.id + '\')" title="Encerrar conexão (Kill)">✕</button>';
-
-            const macDisplay = p.mac ? '<div style="font-size: 0.72rem; color: #38bdf8; font-weight: 600;">⚡ ' + p.mac + '</div>' : '';
-
-            tr.innerHTML = '<td>' + typeContainer + '</td>' +
-              '<td>' + aliasDisplay + '</td>' +
-              '<td><span class="id-tag">' + formatID(p.id) + '</span></td>' +
-              '<td>' + pwdDisplay + '</td>' +
-              '<td>' + statusHtml + '</td>' +
-              '<td>' + formatDuration(p.duration_sec) + '</td>' +
-              '<td style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted);">' + p.remote_addr + macDisplay + '</td>' +
-              '<td style="text-align: right;"><div class="actions-cell">' + actionsHtml + '</div></td>';
-            tbody.appendChild(tr);
-          });
-        }
+        window._latestStatsData = data;
+        renderPeersView();
       } catch (err) {
         if (tbody) {
           tbody.innerHTML = '<tr><td colspan="8" class="empty-row" style="color: #fcd34d;">⏳ Conectando ao servidor na nuvem... Aguarde alguns instantes (o serviço pode estar acordando).</td></tr>';
+        }
+        const cardsGrid = document.getElementById('peers-cards-grid');
+        if (cardsGrid) {
+          cardsGrid.innerHTML = '<div class="bento-tile" style="grid-column: 1 / -1; text-align: center; color: #fcd34d;">⏳ Conectando ao servidor na nuvem... Aguarde alguns instantes.</div>';
         }
       }
 
       await refreshHistory();
       await refreshLogs();
+    }
+
+    let activeDashboardTab = 'pcs';
+    let activePeerFilter = 'all';
+    let activePeersViewMode = 'cards';
+
+    function switchDashboardTab(tab) {
+      activeDashboardTab = tab;
+      ['pcs', 'history', 'logs'].forEach(t => {
+        const panel = document.getElementById('tab-panel-' + t);
+        const btn = document.getElementById('tab-btn-' + t);
+        if (panel) panel.style.display = (t === tab) ? (t === 'pcs' ? 'flex' : 'block') : 'none';
+        if (btn) btn.classList.toggle('active', t === tab);
+      });
+    }
+
+    function setPeerFilter(flt) {
+      activePeerFilter = flt;
+      ['all', 'outdated', 'admin'].forEach(k => {
+        const el = document.getElementById('flt-peer-' + k);
+        if (el) el.classList.toggle('active', k === flt);
+      });
+      renderPeersView();
+    }
+
+    function setPeersViewMode(mode) {
+      activePeersViewMode = mode;
+      const cardsBtn = document.getElementById('view-mode-cards');
+      const listBtn = document.getElementById('view-mode-list');
+      const cardsGrid = document.getElementById('peers-cards-grid');
+      const listWrap = document.getElementById('peers-list-wrap');
+      if (cardsBtn) cardsBtn.classList.toggle('active', mode === 'cards');
+      if (listBtn) listBtn.classList.toggle('active', mode === 'list');
+      if (cardsGrid) cardsGrid.style.display = (mode === 'cards') ? 'grid' : 'none';
+      if (listWrap) listWrap.style.display = (mode === 'list') ? 'block' : 'none';
+      renderPeersView();
+    }
+
+    function copyPeerID(id) {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(formatID(id)).catch(() => {});
+      }
+      if (typeof showViewerToast === 'function') {
+        showViewerToast('📋 ID ' + formatID(id) + ' copiado!');
+      }
+    }
+
+    function renderPeersView() {
+      const data = window._latestStatsData;
+      const tbody = document.getElementById('peers-table-body');
+      const cardsGrid = document.getElementById('peers-cards-grid');
+      if (!data) return;
+
+      const latestVer = data.latest_version || '1.0.0';
+      const searchEl = document.getElementById('peers-search-input');
+      const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+      const allPeers = Array.isArray(data.peers) ? data.peers : [];
+
+      const filtered = allPeers.filter(p => {
+        if (activePeerFilter === 'outdated' && (!p.is_host || p.version === latestVer)) return false;
+        if (activePeerFilter === 'admin' && !p.is_admin) return false;
+        if (q) {
+          const alias = (p.alias || '').toLowerCase();
+          const ip = (p.remote_addr || '').toLowerCase();
+          const idClean = (p.id || '').toLowerCase();
+          if (!alias.includes(q) && !ip.includes(q) && !idClean.includes(q.replace(/\s+/g, ''))) return false;
+        }
+        return true;
+      });
+
+      if (cardsGrid) {
+        if (filtered.length === 0) {
+          cardsGrid.innerHTML = '<div class="bento-tile" style="grid-column: 1 / -1; text-align: center; color: var(--text-muted); padding: 2rem;">Nenhum computador encontrado para este filtro.</div>';
+        } else {
+          cardsGrid.innerHTML = '';
+          filtered.forEach((p, idx) => {
+            const monCount = p.monitors || 1;
+            const typeBadge = p.is_host
+              ? '<span class="badge-type badge-host">🖥️ HOST</span>'
+              : '<span class="badge-type badge-client">🚀 CLIENTE</span>';
+            const adminBadge = p.is_admin
+              ? '<span class="badge-type badge-admin" style="background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4);">🛡️ ADMIN</span>'
+              : '';
+            const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
+            const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
+              ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);">🔓 Livre (' + p.passwordless_sec + 's)</span>'
+              : '';
+            let verBadge = '';
+            if (p.is_host) {
+              if (p.version && p.version === latestVer) {
+                verBadge = '<span class="badge-type" style="background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35);">v' + p.version + '</span>';
+              } else if (p.version) {
+                verBadge = '<span class="badge-type" style="background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35);">v' + p.version + '</span>';
+              } else {
+                verBadge = '<span class="badge-type" style="background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);">legado</span>';
+              }
+            }
+
+            let statusPill = '<span style="font-size: 0.72rem; font-weight: 700; color: #4ade80; background: rgba(16,185,129,0.14); padding: 0.2rem 0.55rem; border-radius: 9999px;">● Online</span>';
+            if (p.blocked) {
+              statusPill = '<span style="font-size: 0.72rem; font-weight: 700; color: #f87171; background: rgba(239,68,68,0.14); padding: 0.2rem 0.55rem; border-radius: 9999px;">🚫 Bloqueado</span>';
+            } else if (p.status && p.status.includes('Em Sessão')) {
+              statusPill = '<span style="font-size: 0.72rem; font-weight: 700; color: #f87171; background: rgba(239,68,68,0.14); padding: 0.2rem 0.55rem; border-radius: 9999px;">🔴 ' + escapeHtml(p.status) + '</span>';
+            } else if (p.active_target_id) {
+              statusPill = '<span style="font-size: 0.72rem; font-weight: 700; color: #f87171; background: rgba(239,68,68,0.14); padding: 0.2rem 0.55rem; border-radius: 9999px;">🔴 Em Sessão</span>';
+            }
+
+            const hostLabel = (p.alias || p.id).replace(/'/g, "\\'");
+            let secondaryBtns = '';
+            if (p.is_host) {
+              if (p.mac) {
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fcd34d;" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + hostLabel + '\')" title="Wake-on-LAN (WoL)">⚡</button>';
+              }
+              secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #93c5fd;" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar PC (exige senha)">🔄</button>';
+              secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fca5a5;" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar PC (exige senha)">⏻</button>';
+              if (p.blocked) {
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #6ee7b7;" onclick="toggleBlockPeer(\'' + p.id + '\', false)" title="Desbloquear">🔓</button>';
+              } else {
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fcd34d;" onclick="toggleBlockPeer(\'' + p.id + '\', true)" title="Bloquear">🔒</button>';
+              }
+            }
+            secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fca5a5;" onclick="kickPeer(\'' + p.id + '\')" title="Encerrar (Kill)">✕</button>';
+
+            const card = document.createElement('div');
+            card.className = 'bento-pc-card bento-enter';
+            card.style.animationDelay = Math.min(idx * 40, 240) + 'ms';
+            card.innerHTML =
+              '<div style="display: flex; flex-direction: column; gap: 0.65rem;">' +
+                '<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem;">' +
+                  '<div style="min-width: 0;">' +
+                    '<div style="font-weight: 800; font-size: 0.96rem; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + escapeHtml(p.alias || 'Sem apelido') + '</div>' +
+                    '<button type="button" onclick="copyPeerID(\'' + p.id + '\')" title="Copiar ID" style="margin-top: 3px; background: rgba(8,12,20,0.7); border: 1px solid var(--border); border-radius: 6px; padding: 0.12rem 0.45rem; color: #38bdf8; font-family: var(--font-mono); font-size: 0.78rem; font-weight: 700; cursor: pointer;">' + formatID(p.id) + ' 📋</button>' +
+                  '</div>' +
+                  statusPill +
+                '</div>' +
+                '<div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">' + typeBadge + verBadge + adminBadge + pwlessBadge + monBadge + '</div>' +
+                '<div class="bento-pc-meta">' +
+                  '<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="' + escapeHtml(p.remote_addr || '') + '">' + escapeHtml(p.remote_addr || '') + (p.mac ? ' • ⚡ ' + escapeHtml(p.mac) : '') + '</span>' +
+                  '<span>⏱️ ' + formatDuration(p.duration_sec) + '</span>' +
+                '</div>' +
+              '</div>' +
+              '<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">' +
+                (p.is_host
+                  ? '<button class="btn-action btn-connect-direct" style="flex: 1; justify-content: center; padding: 0.48rem 0.75rem; border-radius: 10px;" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>'
+                  : '<span style="flex: 1; font-size: 0.75rem; color: var(--text-muted);">Controlador web</span>') +
+                '<div class="bento-actions-strip">' + secondaryBtns + '</div>' +
+              '</div>';
+            cardsGrid.appendChild(card);
+          });
+        }
+      }
+
+      if (!tbody) return;
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Nenhum computador encontrado para este filtro.</td></tr>';
+      } else {
+        tbody.innerHTML = '';
+        filtered.forEach(p => {
+          const tr = document.createElement('tr');
+          const typeBadge = p.is_host
+            ? '<span class="badge-type badge-host">🖥️ HOST</span>'
+            : '<span class="badge-type badge-client">🚀 CLIENTE</span>';
+
+          const adminBadge = p.is_admin
+            ? '<span class="badge-type badge-admin" style="background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4);" title="Modo Administrador Ativo (Acesso Total a Telas UAC)">🛡️ ADMIN</span>'
+            : '';
+
+          const monCount = p.monitors || 1;
+          const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
+          const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
+            ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);" title="Acesso temporário sem senha liberado no PC">🔓 Livre (' + p.passwordless_sec + 's)</span>'
+            : '';
+          let verBadge = '';
+          if (p.is_host) {
+            if (p.version && p.version === latestVer) {
+              verBadge = '<span class="badge-type" style="background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35);" title="Versão atualizada">v' + p.version + '</span>';
+            } else if (p.version) {
+              verBadge = '<span class="badge-type" style="background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35);" title="Desatualizado (atual: v' + latestVer + ')">v' + p.version + '</span>';
+            } else {
+              verBadge = '<span class="badge-type" style="background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);" title="Versão antiga sem suporte a auto-update">legado</span>';
+            }
+          }
+          const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + verBadge + pwlessBadge + monBadge + '</div>';
+
+          let statusHtml = '<span style="color: #4ade80; font-weight: 700;">🟢 Disponível</span>';
+          if (p.blocked) {
+            statusHtml = '<span style="color: #f87171; font-weight: 700;">🚫 Bloqueado</span>';
+          } else if (p.status && p.status.includes('Em Sessão')) {
+            statusHtml = '<span style="color: #f87171; font-weight: 700;">🔴 ' + p.status + '</span>';
+          } else if (p.active_target_id) {
+            statusHtml = '<span style="color: #f87171; font-weight: 700;">🔴 Em Sessão com ' + p.active_target_id + '</span>';
+          }
+
+          let pwdDisplay = '<span style="color: var(--text-muted);">Livre</span>';
+          if (p.has_password) {
+            pwdDisplay = '<span class="pwd-tag" style="letter-spacing: 0.12em; color: #94a3b8;" title="Protegido por senha fixa">••••••••</span>';
+          }
+
+          const aliasDisplay = p.alias ? '<strong style="color: #60a5fa;">' + p.alias + '</strong>' : '<span style="color: var(--text-muted); font-style: italic;">Não definido</span>';
+
+          let actionsHtml = '';
+          if (p.is_host) {
+            actionsHtml += '<button class="btn-action btn-connect-direct" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>';
+            if (p.mac) {
+              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + (p.alias || p.id) + '\')" title="Ligar via Wake-on-LAN (WoL)">⚡</button>';
+            }
+            if (p.blocked) {
+              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', false)" title="Desbloquear dispositivo">🔓</button>';
+            } else {
+              actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="toggleBlockPeer(\'' + p.id + '\', true)" title="Bloquear dispositivo">🔒</button>';
+            }
+            const hostLabel = (p.alias || p.id).replace(/'/g, "\\'");
+            actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar este computador (exige senha)">🔄</button>';
+            actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35);" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar este computador (exige senha)">⏻</button>';
+          }
+          actionsHtml += '<button class="btn-action btn-icon-compact btn-kill" onclick="kickPeer(\'' + p.id + '\')" title="Encerrar conexão (Kill)">✕</button>';
+
+          const macDisplay = p.mac ? '<div style="font-size: 0.72rem; color: #38bdf8; font-weight: 600;">⚡ ' + p.mac + '</div>' : '';
+
+          tr.innerHTML = '<td>' + typeContainer + '</td>' +
+            '<td>' + aliasDisplay + '</td>' +
+            '<td><span class="id-tag">' + formatID(p.id) + '</span></td>' +
+            '<td>' + pwdDisplay + '</td>' +
+            '<td>' + statusHtml + '</td>' +
+            '<td>' + formatDuration(p.duration_sec) + '</td>' +
+            '<td style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted);">' + p.remote_addr + macDisplay + '</td>' +
+            '<td style="text-align: right;"><div class="actions-cell">' + actionsHtml + '</div></td>';
+          tbody.appendChild(tr);
+        });
+      }
     }
 
     let currentLogsPage = 1;
