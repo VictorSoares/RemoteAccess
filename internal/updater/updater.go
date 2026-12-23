@@ -77,6 +77,19 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// FilesHaveSameSHA256 returns true when both files exist and have identical SHA-256 digests.
+func FilesHaveSameSHA256(pathA, pathB string) bool {
+	ha, errA := fileSHA256(pathA)
+	if errA != nil {
+		return false
+	}
+	hb, errB := fileSHA256(pathB)
+	if errB != nil {
+		return false
+	}
+	return strings.EqualFold(ha, hb)
+}
+
 // CheckAndApply checks /api/version on the signaling server and, if a newer RemoteAccess.exe is available,
 // downloads, verifies SHA-256, replaces the running binary safely, and restarts silently.
 func CheckAndApply(signalingWSURL string, isBusy func() bool, onBeforeExit func()) (bool, error) {

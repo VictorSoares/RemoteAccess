@@ -112,6 +112,15 @@ func (cm *ConfigManager) InstallAsAdmin() error {
 		if err != nil {
 			return fmt.Errorf("falha ao ler executável atual: %w", err)
 		}
+		// Stop Windows Service first so SCM does not respawn worker mid-copy
+		stopSvc := exec.Command("sc.exe", "stop", "RemoteAccessService")
+		stopSvc.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: 0x08000000,
+		}
+		_ = stopSvc.Run()
+		time.Sleep(400 * time.Millisecond)
+
 		// Safely terminate any older instance running in target directory (excluding current installer process)
 		myPID := os.Getpid()
 		killCmd := fmt.Sprintf("Get-Process -Name 'RemoteAccess' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d } | Stop-Process -Force", myPID)
@@ -121,11 +130,18 @@ func (cm *ConfigManager) InstallAsAdmin() error {
 			CreationFlags: 0x08000000,
 		}
 		_ = psCmd.Run()
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(350 * time.Millisecond)
 
 		if err := os.WriteFile(targetExe, inputData, 0755); err != nil {
 			return fmt.Errorf("falha ao copiar executável para %s: %w", targetExe, err)
 		}
+		// Grant Builtin\Users (S-1-5-32-545) Read+Execute so -tray-only works in user session
+		aclCmd := exec.Command("icacls", targetExe, "/grant", "*S-1-5-32-545:(RX)")
+		aclCmd.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: 0x08000000,
+		}
+		_ = aclCmd.Run()
 	}
 
 	// Register in Windows Programs & Features (appwiz.cpl)

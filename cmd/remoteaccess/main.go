@@ -336,9 +336,26 @@ func main() {
 		os.Exit(0)
 	}
 
-	// 2b. Se o Serviço Windows já estiver rodando, não matar o worker SYSTEM: abrir UI e manter bandeja do usuário
+	// 2b. Se o Serviço Windows já estiver rodando:
+	// - Se o usuário abriu um RemoteAccess.exe mais novo de outra pasta, atualiza Program Files automaticamente.
+	// - Caso contrário, abre a UI conectada ao worker SYSTEM e garante a bandeja do usuário.
 	if !*isolatedFlag && !*sessionWorkerFlag && runtime.GOOS == "windows" {
 		if st, err := service.QueryStatus(); err == nil && st == "Running" {
+			progFiles := os.Getenv("ProgramFiles")
+			if progFiles == "" {
+				progFiles = `C:\Program Files`
+			}
+			installedExe := filepath.Join(progFiles, "RemoteAccess", "RemoteAccess.exe")
+			currentExe, curErr := os.Executable()
+			if curErr == nil && !strings.EqualFold(currentExe, installedExe) && !updater.FilesHaveSameSHA256(currentExe, installedExe) {
+				log.Println("[Atualização] Nova versão detectada fora de Program Files. Atualizando instalação existente...")
+				if err := config.ElevateSelf("-install"); err == nil {
+					os.Exit(0)
+				} else {
+					log.Printf("[Atualização] Elevação não concedida (%v). Mantendo serviço atual.", err)
+				}
+			}
+
 			log.Println("[Serviço] RemoteAccessService já está ativo em modo SYSTEM. Conectando UI ao worker...")
 			activePort := waitForRunningLocalPort(3 * time.Second)
 			if acquireUserTrayLock() {

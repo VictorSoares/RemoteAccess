@@ -42,3 +42,23 @@ func TestFileSHA256(t *testing.T) {
 		t.Errorf("fileSHA256 = %q, want %q", got, want)
 	}
 }
+
+func TestFilesHaveSameSHA256(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.exe")
+	b := filepath.Join(dir, "b.exe")
+	c := filepath.Join(dir, "c.exe")
+	_ = os.WriteFile(a, []byte("same-bytes"), 0644)
+	_ = os.WriteFile(b, []byte("same-bytes"), 0644)
+	_ = os.WriteFile(c, []byte("different-bytes"), 0644)
+
+	if !FilesHaveSameSHA256(a, b) {
+		t.Errorf("expected FilesHaveSameSHA256(a, b) == true")
+	}
+	if FilesHaveSameSHA256(a, c) {
+		t.Errorf("expected FilesHaveSameSHA256(a, c) == false")
+	}
+	if FilesHaveSameSHA256(a, filepath.Join(dir, "missing.exe")) {
+		t.Errorf("expected FilesHaveSameSHA256 with missing file == false")
+	}
+}
