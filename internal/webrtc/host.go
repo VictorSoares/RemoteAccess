@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -190,7 +191,20 @@ func (h *HostSession) HandleRemoteOffer(targetID string, sdpStr string) error {
 		ICEServers: defaultICEServers,
 	}
 
-	pc, err := pion.NewPeerConnection(config)
+	se := pion.SettingEngine{}
+	if runtime.GOOS == "linux" {
+		_ = se.SetEphemeralUDPPortRange(50000, 50100)
+		se.SetInterfaceFilter(func(iface string) bool {
+			for _, prefix := range []string{"docker", "br-", "veth", "cali", "vxlan", "virbr", "atlasnav"} {
+				if strings.HasPrefix(iface, prefix) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	api := pion.NewAPI(pion.WithSettingEngine(se))
+	pc, err := api.NewPeerConnection(config)
 	if err != nil {
 		return fmt.Errorf("failed to create peer connection: %w", err)
 	}
