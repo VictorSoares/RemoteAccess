@@ -104,6 +104,7 @@ type Peer struct {
 	Version           string          `json:"version,omitempty"`
 	OS                string          `json:"os,omitempty"`
 	PasswordlessUntil time.Time       `json:"-"`
+	InputBlocked      bool            `json:"input_blocked,omitempty"`
 	Password          string          `json:"password,omitempty"`
 	RemoteAddr     string          `json:"remote_addr"`
 	ConnectedAt    time.Time       `json:"connected_at"`
@@ -1194,6 +1195,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 		OS              string `json:"os,omitempty"`
 		HasPassword     bool   `json:"has_password"`
 		PasswordlessSec int    `json:"passwordless_sec,omitempty"`
+		InputBlocked    bool   `json:"input_blocked,omitempty"`
 		DurationSec    int    `json:"duration_sec"`
 		RemoteAddr     string `json:"remote_addr"`
 		ActiveTargetID string `json:"active_target_id"`
@@ -1299,6 +1301,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 			OS:              p.OS,
 			HasPassword:     p.Password != "" && pwlessSec == 0,
 			PasswordlessSec: pwlessSec,
+			InputBlocked:    p.InputBlocked,
 			DurationSec:     int(time.Since(p.ConnectedAt).Seconds()),
 			RemoteAddr:     p.RemoteAddr,
 			ActiveTargetID: p.ActiveTargetID,
@@ -1656,6 +1659,80 @@ func (s *Server) HandlePower(w http.ResponseWriter, r *http.Request) {
 		"status": "ok",
 		"id":     req.ID,
 		"action": req.Action,
+	})
+}
+
+// HandleBlockInput locks or unlocks physical keyboard/mouse on a host directly from the HTML dashboard.
+func (s *Server) HandleBlockInput(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		ID       string `json:"id"`
+		Block    bool   `json:"block"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		http.Error(w, "Requisição inválida", http.StatusBadRequest)
+		return
+	}
+
+	clientIP := getClientIP(r)
+	if s.isRateLimited(clientIP, req.ID) {
+		rem := s.rateLimitRemaining(clientIP, req.ID)
+		http.Error(w, fmt.Sprintf("Muitas tentativas com senha incorreta. Aguarde %s.", formatDuration(rem)), http.StatusTooManyRequests)
+		return
+	}
+
+	s.mu.RLock()
+	peer, exists := s.peers[req.ID]
+	s.mu.RUnlock()
+	if !exists || !peer.IsHost {
+		http.Error(w, "Dispositivo host não encontrado ou offline", http.StatusNotFound)
+		return
+	}
+
+	isPasswordless := !peer.PasswordlessUntil.IsZero() && time.Now().Before(peer.PasswordlessUntil)
+	if peer.Password != "" && !isPasswordless {
+		if req.Password == "" || subtle.ConstantTimeCompare([]byte(peer.Password), []byte(req.Password)) != 1 {
+			s.recordFailedAttempt(clientIP, req.ID)
+			http.Error(w, "Senha do computador incorreta", http.StatusForbidden)
+			return
+		}
+		s.resetFailedAttempts(clientIP, req.ID)
+	}
+
+	peer.mu.Lock()
+	err := peer.Conn.WriteJSON(protocol.SignalingMessage{
+		Action:   protocol.ActionBlockInput,
+		Blocked:  req.Block,
+		Password: req.Password,
+	})
+	if err == nil {
+		peer.InputBlocked = req.Block
+	}
+	peer.mu.Unlock()
+	if err != nil {
+		http.Error(w, "Falha ao enviar comando ao dispositivo", http.StatusBadGateway)
+		return
+	}
+
+	stateLabel := "liberado"
+	if req.Block {
+		stateLabel = "travado"
+	}
+	s.addLog("Teclado e mouse físicos %s no Host %s (%s) pelo painel web", stateLabel, peer.Alias, req.ID)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":        "ok",
+		"id":            req.ID,
+		"input_blocked": req.Block,
 	})
 }
 

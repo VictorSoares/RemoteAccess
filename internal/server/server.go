@@ -1300,6 +1300,19 @@ func (s *LocalServer) handleSignalingMessage(conn *websocket.Conn, msg protocol.
 				log.Printf("[Host] Falha ao executar %s: %v", act, err)
 			}
 		}(action)
+
+	case protocol.ActionBlockInput:
+		if s.Config.Data.Password != "" && !s.isPasswordlessActive() {
+			if msg.Password == "" || subtle.ConstantTimeCompare([]byte(s.Config.Data.Password), []byte(msg.Password)) != 1 {
+				log.Printf("[Segurança] ActionBlockInput rejeitado: senha local não coincide")
+				return
+			}
+		}
+		if err := input.BlockLocalInput(msg.Blocked); err != nil {
+			log.Printf("[Host] Falha ao alterar trava de teclado/mouse (%v): %v", msg.Blocked, err)
+		} else {
+			log.Printf("[Host] Trava física de teclado e mouse (%v) aplicada via painel web", msg.Blocked)
+		}
 	}
 }
 

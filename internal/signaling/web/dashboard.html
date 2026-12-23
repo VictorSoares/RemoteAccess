@@ -1302,7 +1302,7 @@
       <button onclick="triggerUpdateAllPeers()" class="btn-action" title="Enviar comando de atualização automática para todos os PCs conectados" style="background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.75rem;">
         🔄 Atualizar PCs
       </button>
-      <button onclick="logoutAdmin()" class="btn-action" style="background: rgba(255,255,255,0.06); color: var(--text-muted); font-size: 0.75rem;">
+      <button id="btn-admin-auth" onclick="handleHeaderAuthClick()" class="btn-action" style="background: rgba(255,255,255,0.06); color: var(--text-muted); font-size: 0.75rem;">
         Sair
       </button>
     </div>
@@ -2392,6 +2392,7 @@
           adminKey = key;
           localStorage.setItem('ra_admin_key', key);
           document.getElementById('auth-overlay').style.display = 'none';
+          updateHeaderAuthButton();
           refreshData();
         } else {
           await showModalAlert('Acesso Negado', 'Chave de segurança incorreta. Verifique a chave informada.', '🔒');
@@ -2431,20 +2432,53 @@
       });
     }
 
+    function updateHeaderAuthButton() {
+      const btn = document.getElementById('btn-admin-auth');
+      if (!btn) return;
+      if (adminKey) {
+        btn.innerText = 'Sair';
+        btn.style.background = 'rgba(255,255,255,0.06)';
+        btn.style.color = 'var(--text-muted)';
+        btn.style.border = 'none';
+        btn.setAttribute('data-tip', 'Encerrar sessão administrativa');
+      } else {
+        btn.innerText = '🔓 Login';
+        btn.style.background = 'rgba(59, 130, 246, 0.2)';
+        btn.style.color = '#93c5fd';
+        btn.style.border = '1px solid rgba(59, 130, 246, 0.4)';
+        btn.setAttribute('data-tip', 'Autenticar no painel administrativo');
+      }
+    }
+
+    function handleHeaderAuthClick() {
+      if (adminKey) {
+        logoutAdmin();
+      } else {
+        openAuthModal();
+      }
+    }
+
     function logoutAdmin() {
       adminKey = '';
       localStorage.removeItem('ra_admin_key');
+      updateHeaderAuthButton();
       refreshData();
       openAuthModal();
     }
+
+    updateHeaderAuthButton();
 
     async function refreshData() {
       if (viewerConnected) return;
 
       const tbody = document.getElementById('peers-table-body');
+      const cardsGridInit = document.getElementById('peers-cards-grid');
       if (!checkAuth(true)) {
         if (tbody) {
           tbody.innerHTML = '<tr><td colspan="8" class="empty-row" style="padding: 1.5rem; text-align: center;">🔒 Painel administrativo protegido. Utilize a <strong>Conexão Rápida</strong> acima ou <a href="javascript:void(0)" onclick="openAuthModal()" style="color: #60a5fa; font-weight: 700; text-decoration: underline;">clique aqui para autenticar</a> com a chave mestra.</td></tr>';
+        }
+        if (cardsGridInit) {
+          cardsGridInit.innerHTML = '<div class="bento-tile" style="grid-column: 1 / -1; text-align: center; padding: 1.75rem;">🔒 Painel administrativo protegido. Use a <strong>Conexão Rápida</strong> acima ou <a href="javascript:void(0)" onclick="openAuthModal()" style="color: #60a5fa; font-weight: 700; text-decoration: underline;">faça login aqui</a>.</div>';
         }
         return;
       }
@@ -2584,6 +2618,9 @@
             const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
               ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);">🔓 Livre (' + p.passwordless_sec + 's)</span>'
               : '';
+            const inputLockBadge = p.input_blocked
+              ? '<span class="badge-type" style="background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45);">🚫 Entrada Travada</span>'
+              : '';
             let verBadge = '';
             if (p.is_host) {
               if (p.version && p.version === latestVer) {
@@ -2617,9 +2654,15 @@
               secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #93c5fd;" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar PC (exige senha)">🔄</button>';
               secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fca5a5;" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar PC (exige senha)">⏻</button>';
               if (p.blocked) {
-                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #6ee7b7;" onclick="toggleBlockPeer(\'' + p.id + '\', false)" title="Desbloquear">🔓</button>';
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #6ee7b7;" onclick="toggleBlockPeer(\'' + p.id + '\', false)" title="Desbloquear acesso ao host">🔓</button>';
               } else {
-                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fcd34d;" onclick="toggleBlockPeer(\'' + p.id + '\', true)" title="Bloquear">🔒</button>';
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fcd34d;" onclick="toggleBlockPeer(\'' + p.id + '\', true)" title="Bloquear acesso ao host">🔒</button>';
+              }
+              if (p.os !== 'linux') {
+                const nextBlock = !p.input_blocked;
+                const lockColor = p.input_blocked ? '#fca5a5' : '#cbd5e1';
+                const lockTip = p.input_blocked ? 'Destravar teclado e mouse do PC' : 'Travar teclado e mouse do PC (sem abrir tela)';
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: ' + lockColor + ';" onclick="triggerPeerBlockInput(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', ' + nextBlock + ')" title="' + lockTip + '">' + (p.input_blocked ? '🔓⌨️' : '🚫') + '</button>';
               }
             }
             secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fca5a5;" onclick="kickPeer(\'' + p.id + '\')" title="Encerrar (Kill)">✕</button>';
@@ -2638,7 +2681,7 @@
                   '</div>' +
                   statusPill +
                 '</div>' +
-                '<div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">' + typeBadge + osBadge + verBadge + adminBadge + pwlessBadge + monBadge + '</div>' +
+                '<div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">' + typeBadge + osBadge + verBadge + adminBadge + pwlessBadge + inputLockBadge + monBadge + '</div>' +
                 '<div class="bento-pc-meta">' +
                   '<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="' + escapeHtml(p.remote_addr || '') + '">' + escapeHtml(p.remote_addr || '') + (p.mac ? ' • ⚡ ' + escapeHtml(p.mac) : '') + '</span>' +
                   '<span>⏱️ ' + formatDuration(p.duration_sec) + '</span>' +
@@ -2936,6 +2979,47 @@
         refreshData();
       } catch (err) {
         await showModalAlert('Erro', 'Erro de comunicação ao enviar comando de energia.', '❌');
+      }
+    }
+
+    async function triggerPeerBlockInput(id, alias, hasPassword, block) {
+      const title = block ? 'Travar Teclado e Mouse' : 'Destravar Teclado e Mouse';
+      const icon = block ? '🚫' : '🔓';
+      const btnText = block ? 'Travar Agora' : 'Destravar Agora';
+      let pwd = '';
+
+      if (hasPassword) {
+        const desc = (block ? 'Informe a senha de ' : 'Informe a senha de ') + alias + ' (' + formatID(id) + ') para ' + (block ? 'TRAVAR' : 'DESTRAVAR') + ' teclado e mouse físicos:';
+        pwd = await showModalPrompt(title, desc, '', icon, btnText, 'Cancelar', 'password');
+        if (pwd === null) return;
+      } else {
+        const desc = 'Deseja ' + (block ? 'TRAVAR' : 'DESTRAVAR') + ' o teclado e mouse físicos de ' + alias + ' (' + formatID(id) + ')?';
+        const ok = await showModalConfirm(title, desc, icon, btnText, 'Cancelar');
+        if (!ok) return;
+      }
+
+      try {
+        const res = await fetch('/api/block-input', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': adminKey
+          },
+          body: JSON.stringify({ id: id, block: block, password: pwd })
+        });
+        if (!res.ok) {
+          const msg = await res.text();
+          await showModalAlert('Erro', msg || 'Falha ao alterar trava de teclado/mouse.', '❌');
+          return;
+        }
+        await showModalAlert(
+          'Comando Aplicado',
+          'Teclado e mouse físicos de ' + alias + (block ? ' travados.' : ' destravados.'),
+          icon
+        );
+        refreshData();
+      } catch (err) {
+        await showModalAlert('Erro', 'Erro de comunicação ao enviar comando.', '❌');
       }
     }
 

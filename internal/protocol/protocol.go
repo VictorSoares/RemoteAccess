@@ -26,6 +26,7 @@ const (
 	ActionReject          = "reject"
 	ActionUpdate          = "update"
 	ActionPower           = "power"
+	ActionBlockInput      = "block_input"
 )
 
 // SessionPermissions defines features permitted by the host during interactive attended sessions
