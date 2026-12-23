@@ -872,6 +872,9 @@ func (h *HostSession) StartStreaming() {
 
 				frameData, err := h.capturer.CaptureFrame()
 				if err != nil {
+					if now := time.Now().Unix(); now%5 == 0 {
+						log.Printf("[Captura] Erro ao capturar quadro para cliente (%s): %v", h.ClientID, err)
+					}
 					continue
 				}
 

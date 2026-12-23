@@ -2541,6 +2541,8 @@
       });
 
       if (cardsGrid) {
+        const animateCards = !window._peersRenderedOnce;
+        window._peersRenderedOnce = true;
         if (filtered.length === 0) {
           cardsGrid.innerHTML = '<div class="bento-tile" style="grid-column: 1 / -1; text-align: center; color: var(--text-muted); padding: 2rem;">Nenhum computador encontrado para este filtro.</div>';
         } else {
@@ -2601,8 +2603,10 @@
             secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fca5a5;" onclick="kickPeer(\'' + p.id + '\')" title="Encerrar (Kill)">✕</button>';
 
             const card = document.createElement('div');
-            card.className = 'bento-pc-card bento-enter';
-            card.style.animationDelay = Math.min(idx * 40, 240) + 'ms';
+            card.className = animateCards ? 'bento-pc-card bento-enter' : 'bento-pc-card';
+            if (animateCards) {
+              card.style.animationDelay = Math.min(idx * 40, 240) + 'ms';
+            }
             card.innerHTML =
               '<div style="display: flex; flex-direction: column; gap: 0.65rem;">' +
                 '<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem;">' +

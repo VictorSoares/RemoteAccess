@@ -118,7 +118,14 @@ func (c *DXGICapturer) CaptureFrame() ([]byte, error) {
 
 	img, err := screenshot.CaptureRect(c.bounds)
 	if err != nil {
-		return nil, err
+		// Display resolution may have changed (e.g. LightDM -> desktop login); refresh bounds and retry once.
+		if refreshed, bErr := resolveLinuxDisplayBounds(c.displayIndex); bErr == nil {
+			c.bounds = refreshed
+			img, err = screenshot.CaptureRect(c.bounds)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	c.buf.Reset()
