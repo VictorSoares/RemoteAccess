@@ -2469,6 +2469,7 @@
             const hostLabel = (p.alias || p.id).replace(/'/g, "\\'");
             let secondaryBtns = '';
             if (p.is_host) {
+              secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #7dd3fc;" onclick="openHostFileManager(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')" title="Enviar/Gerenciar Arquivos e Fila de Transferência">📁</button>';
               if (p.mac) {
                 secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fcd34d;" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + hostLabel + '\')" title="Wake-on-LAN (WoL)">⚡</button>';
               }
@@ -2562,6 +2563,7 @@
           let actionsHtml = '';
           if (p.is_host) {
             actionsHtml += '<button class="btn-action btn-connect-direct" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>';
+            actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(14,165,233,0.18); color: #7dd3fc; border: 1px solid rgba(14,165,233,0.35);" onclick="openHostFileManager(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')" title="Enviar/Gerenciar Arquivos e Fila de Transferência">📁</button>';
             if (p.mac) {
               actionsHtml += '<button class="btn-action btn-icon-compact" style="background: rgba(245,158,11,0.2); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4);" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + (p.alias || p.id) + '\')" title="Ligar via Wake-on-LAN (WoL)">⚡</button>';
             }
@@ -3228,6 +3230,10 @@
         vPingTimer = setInterval(() => {
           sendViewerCtrl({ t: 'ping', ts: performance.now() });
         }, 1200);
+        if (pendingOpenFileManagerOnConnect) {
+          pendingOpenFileManagerOnConnect = false;
+          openWebFileManagerModal();
+        }
       };
 
       vInputChannel.onmessage = (event) => {
@@ -3581,6 +3587,7 @@
     function closeWebViewer() {
       viewerConnected = false;
       isWebFileManagerOnly = false;
+      pendingOpenFileManagerOnConnect = false;
       if (typeof releaseAllWebViewerKeys === 'function') releaseAllWebViewerKeys();
       nextAudioPlayTime = 0;
       if (vPingTimer) {
@@ -4224,6 +4231,7 @@
     let webFMRemoteHistory = [];
     let webFMIncomingDownloads = {};
     let isWebFileManagerOnly = false;
+    let pendingOpenFileManagerOnConnect = false;
 
     // Local state for dashboard
     let webFMLocalDirectoryHandle = null;
@@ -4255,6 +4263,17 @@
       }
     }
 
+    async function openHostFileManager(targetId, hasPassword, monitorsCount) {
+      let pwd = '';
+      if (hasPassword) {
+        pwd = await showModalPrompt('Transferência de Arquivos', 'Informe a senha do computador ' + formatID(targetId) + ' para abrir a fila de transferência:', '', '📁', 'Abrir Arquivos', 'Cancelar', 'password');
+        if (pwd === null) return;
+      }
+      isWebFileManagerOnly = true;
+      pendingOpenFileManagerOnConnect = true;
+      connectDirect(targetId, pwd, monitorsCount || 1);
+    }
+
     async function handleQuickConnectFileManager() {
       const targetInput = document.getElementById('qc-target-id');
       const pwdInput = document.getElementById('qc-target-pwd');
@@ -4266,15 +4285,13 @@
         return;
       }
       if (!pwd) {
-        pwd = prompt('Digite a senha para acessar o computador ' + formatID(cleanId) + ':') || '';
-        if (!pwd) return;
+        pwd = await showModalPrompt('Transferência de Arquivos', 'Digite a senha do computador ' + formatID(cleanId) + ' (ou deixe vazio se estiver livre):', '', '📁', 'Abrir Arquivos', 'Cancelar', 'password');
+        if (pwd === null) return;
         if (pwdInput) pwdInput.value = pwd;
       }
       isWebFileManagerOnly = true;
+      pendingOpenFileManagerOnConnect = true;
       connectDirect(cleanId, pwd, 1);
-      setTimeout(() => {
-        openWebFileManagerModal();
-      }, 1000);
     }
 
     function requestWebRemoteFSList(path) {
