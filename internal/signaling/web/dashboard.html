@@ -219,7 +219,7 @@
     }
     .bento-cards-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
       gap: 0.9rem;
     }
     .bento-pc-card {
@@ -231,6 +231,8 @@
       flex-direction: column;
       justify-content: space-between;
       gap: 0.85rem;
+      min-width: 0;
+      overflow: hidden;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
       transition: transform 0.2s ease, border-color 0.2s ease;
     }
@@ -253,11 +255,17 @@
     .bento-actions-strip {
       display: inline-flex;
       align-items: center;
-      gap: 0.2rem;
+      flex-wrap: wrap;
+      gap: 0.1rem;
       background: rgba(8, 12, 20, 0.6);
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 10px;
-      padding: 0.18rem;
+      padding: 0.16rem;
+      max-width: 100%;
+    }
+    .bento-actions-strip .btn-icon-compact {
+      padding: 0.28rem 0.38rem !important;
+      font-size: 0.74rem !important;
     }
     .btn-action:active { transform: scale(0.97); }
     main {
@@ -2507,9 +2515,9 @@
                   '<span>⏱️ ' + formatDuration(p.duration_sec) + '</span>' +
                 '</div>' +
               '</div>' +
-              '<div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">' +
+              '<div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.45rem;">' +
                 (p.is_host
-                  ? '<button class="btn-action btn-connect-direct" style="flex: 1; justify-content: center; padding: 0.48rem 0.75rem; border-radius: 10px;" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>'
+                  ? '<button class="btn-action btn-connect-direct" style="flex: 1 1 100px; justify-content: center; padding: 0.45rem 0.65rem; border-radius: 10px;" onclick="accessHost(\'' + p.id + '\', ' + (!!p.has_password) + ', ' + monCount + ')">🚀 Acessar</button>'
                   : '<span style="flex: 1; font-size: 0.75rem; color: var(--text-muted);">Controlador web</span>') +
                 '<div class="bento-actions-strip">' + secondaryBtns + '</div>' +
               '</div>';
