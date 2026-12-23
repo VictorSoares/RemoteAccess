@@ -1677,20 +1677,25 @@ var (
 )
 
 func getExeReleaseInfo() ExeReleaseInfo {
+	downloadURL := "/download/RemoteAccess.exe"
 	if customURL := strings.TrimSpace(os.Getenv("REMOTEACCESS_DOWNLOAD_URL")); customURL != "" {
-		return ExeReleaseInfo{
-			Available:   true,
-			Version:     protocol.AppVersion,
-			DownloadURL: customURL,
-		}
+		downloadURL = customURL
 	}
 	exePath := resolveDownloadExePath()
 	if exePath == "" {
-		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+		if customURL := strings.TrimSpace(os.Getenv("REMOTEACCESS_DOWNLOAD_URL")); customURL != "" {
+			return ExeReleaseInfo{
+				Available:   true,
+				Version:     protocol.AppVersion,
+				SHA256:      strings.TrimSpace(os.Getenv("REMOTEACCESS_EXE_SHA256")),
+				DownloadURL: customURL,
+			}
+		}
+		return ExeReleaseInfo{Available: false, DownloadURL: downloadURL}
 	}
 	info, err := os.Stat(exePath)
 	if err != nil || info.IsDir() {
-		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+		return ExeReleaseInfo{Available: false, DownloadURL: downloadURL}
 	}
 
 	exeInfoMu.Lock()
@@ -1702,19 +1707,19 @@ func getExeReleaseInfo() ExeReleaseInfo {
 			Version:     protocol.AppVersion,
 			SHA256:      cachedExeHash,
 			Size:        cachedExeSize,
-			DownloadURL: "/download/RemoteAccess.exe",
+			DownloadURL: downloadURL,
 		}
 	}
 
 	f, err := os.Open(exePath)
 	if err != nil {
-		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+		return ExeReleaseInfo{Available: false, DownloadURL: downloadURL}
 	}
 	defer f.Close()
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return ExeReleaseInfo{Available: false, DownloadURL: "/download/RemoteAccess.exe"}
+		return ExeReleaseInfo{Available: false, DownloadURL: downloadURL}
 	}
 
 	cachedExePath = exePath
@@ -1727,7 +1732,7 @@ func getExeReleaseInfo() ExeReleaseInfo {
 		Version:     protocol.AppVersion,
 		SHA256:      cachedExeHash,
 		Size:        cachedExeSize,
-		DownloadURL: "/download/RemoteAccess.exe",
+		DownloadURL: downloadURL,
 	}
 }
 
