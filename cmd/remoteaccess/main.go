@@ -311,6 +311,13 @@ func main() {
 			log.Printf("[Instalação] Aviso ao iniciar serviço: %v", err)
 		}
 		log.Println("[Instalação] RemoteAccess instalado com sucesso em Program Files com Serviço SYSTEM!")
+		if !*silentFlag && !*noBrowser {
+			config.ShowNativeMessageBox(
+				"RemoteAccess Atualizado",
+				"O RemoteAccess foi instalado e atualizado com sucesso em Program Files.\n\nO serviço já está ativo e pronto para conexões.",
+				0x00000040, // MB_ICONINFORMATION
+			)
+		}
 		if !*noBrowser {
 			activePort := waitForRunningLocalPort(5 * time.Second)
 			runNativeAppWindow(fmt.Sprintf("http://127.0.0.1:%d", activePort))
@@ -348,11 +355,24 @@ func main() {
 			installedExe := filepath.Join(progFiles, "RemoteAccess", "RemoteAccess.exe")
 			currentExe, curErr := os.Executable()
 			if curErr == nil && !strings.EqualFold(currentExe, installedExe) && !updater.FilesHaveSameSHA256(currentExe, installedExe) {
-				log.Println("[Atualização] Nova versão detectada fora de Program Files. Atualizando instalação existente...")
-				if err := config.ElevateSelf("-install"); err == nil {
-					os.Exit(0)
-				} else {
-					log.Printf("[Atualização] Elevação não concedida (%v). Mantendo serviço atual.", err)
+				log.Println("[Atualização] Nova versão detectada fora de Program Files. Solicitando confirmação do usuário...")
+				shouldUpgrade := *silentFlag || *noBrowser
+				if !shouldUpgrade {
+					const mbYesNoQuestion = 0x00000004 | 0x00000020 // MB_YESNO | MB_ICONQUESTION
+					const idYes = 6
+					ans := config.ShowNativeMessageBox(
+						"Atualização do RemoteAccess",
+						"Uma versão mais nova do RemoteAccess foi detectada.\n\nDeseja substituir a versão instalada em Program Files agora?\n(Será solicitada permissão de Administrador para reiniciar o serviço.)",
+						mbYesNoQuestion,
+					)
+					shouldUpgrade = (ans == idYes)
+				}
+				if shouldUpgrade {
+					if err := config.ElevateSelf("-install"); err == nil {
+						os.Exit(0)
+					} else {
+						log.Printf("[Atualização] Elevação não concedida (%v). Mantendo serviço atual.", err)
+					}
 				}
 			}
 
