@@ -2089,6 +2089,27 @@
       renderDashboardRecent();
     }
 
+    function syncRecentAliasesFromPeers(peers) {
+      if (!Array.isArray(peers) || peers.length === 0) return;
+      let list = loadDashboardRecentHosts();
+      if (list.length === 0) return;
+      let changed = false;
+      peers.forEach(p => {
+        if (!p.is_host || !p.alias || p.alias === 'Não definido') return;
+        const item = list.find(x => x.id === p.id);
+        if (item && !item.customAlias && item.alias !== p.alias) {
+          item.alias = p.alias;
+          changed = true;
+        }
+      });
+      if (changed) {
+        try {
+          localStorage.setItem('ra_dashboard_recent_hosts', JSON.stringify(list));
+        } catch(e) {}
+        renderDashboardRecent();
+      }
+    }
+
     function toggleDashboardRecentPin(id) {
       let list = loadDashboardRecentHosts();
       const item = list.find(x => x.id === id);
@@ -2457,6 +2478,7 @@
         if (elTabCount) elTabCount.innerText = peersArr.length;
 
         window._latestStatsData = data;
+        syncRecentAliasesFromPeers(peersArr);
         renderPeersView();
       } catch (err) {
         if (tbody) {

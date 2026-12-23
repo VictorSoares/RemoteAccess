@@ -819,26 +819,7 @@ func (s *LocalServer) handleSetAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.RLock()
-	cws := s.cloudWS
-	hostID := s.Config.Data.ID
-	hostPwd := s.Config.Data.Password
-	s.mu.RUnlock()
-
-	if cws != nil {
-		_ = cws.WriteJSON(protocol.SignalingMessage{
-			Action:   protocol.ActionRegister,
-			ID:       hostID,
-			Alias:    cleanAlias,
-			Password: hostPwd,
-			Monitors: capture.GetNumDisplays(),
-			MAC:          wol.GetPrimaryMACAddress(),
-			IsAdmin:      config.IsAdmin(),
-			Version:      protocol.AppVersion,
-			OS:           runtime.GOOS,
-			Passwordless: s.isPasswordlessActive(),
-		})
-	}
+	s.syncRegistrationToCloud()
 
 	log.Printf("[Config] Apelido do computador atualizado para: %s", cleanAlias)
 
