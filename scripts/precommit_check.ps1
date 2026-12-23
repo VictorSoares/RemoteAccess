@@ -19,12 +19,20 @@ Write-Host "=== [2/4] Rodando suite completa de testes Go (sem cache) ===" -Fore
 go test -count=1 ./internal/... ./cmd/...
 if ($LASTEXITCODE -ne 0) { throw "Falha nos testes Go." }
 
-Write-Host "=== [3/4] Validando sintaxe JS (dashboard.html e app.js) ===" -ForegroundColor Cyan
+Write-Host "=== [3/5] Validando sintaxe JS (dashboard.html e app.js) ===" -ForegroundColor Cyan
 node -e "const fs=require('fs'),vm=require('vm'); const html=fs.readFileSync('internal/signaling/web/dashboard.html','utf8'); [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].forEach((m,i)=>new vm.Script(m[1],{filename:'dash_'+i+'.js'})); new vm.Script(fs.readFileSync('internal/server/web/app.js','utf8'),{filename:'app.js'}); console.log('JS_SYNTAX_OK');"
 if ($LASTEXITCODE -ne 0) { throw "Falha na validacao de sintaxe JS." }
 
+Write-Host "=== [4/5] Validando layout e dock do dashboard (Playwright 1920/1366/1280) ===" -ForegroundColor Cyan
+if (Test-Path "node_modules/playwright") {
+    node scripts/test_dashboard_layout.mjs
+    if ($LASTEXITCODE -ne 0) { throw "Falha no teste de layout/dock do dashboard." }
+} else {
+    Write-Host "AVISO: Playwright nao instalado em node_modules; pulando teste visual." -ForegroundColor Yellow
+}
+
 if (-not $SkipCrossBuild) {
-    Write-Host "=== [4/4] Validando cross-compile (linux/amd64 e windows/amd64) ===" -ForegroundColor Cyan
+    Write-Host "=== [5/5] Validando cross-compile (linux/amd64 e windows/amd64) ===" -ForegroundColor Cyan
     $prevCgo = $env:CGO_ENABLED
     $prevOs = $env:GOOS
     $prevArch = $env:GOARCH

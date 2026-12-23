@@ -894,6 +894,9 @@
     .web-viewer-dock .btn-action .dock-label {
       display: inline;
     }
+    .web-viewer-dock .dock-label-opt {
+      display: none !important;
+    }
     .dock-divider {
       width: 1px;
       height: 18px;
@@ -936,11 +939,8 @@
       font-weight: 700;
       box-shadow: 0 0 10px rgba(37, 99, 235, 0.6);
     }
-    /* Breakpoint 1: Telas padrão e notebooks (<= 1750px) — mantém apenas ícones nas ações secundárias */
+    /* Breakpoint 1: Telas padrão e notebooks (<= 1750px) */
     @media (max-width: 1750px) {
-      .web-viewer-dock .dock-label-opt {
-        display: none !important;
-      }
       .web-viewer-dock {
         gap: 3px;
         padding: 4px 6px;
@@ -993,6 +993,10 @@
       display: flex;
       align-items: center;
       flex-shrink: 0;
+    }
+    .web-viewer-dock .dock-select {
+      max-width: 108px;
+      text-overflow: ellipsis;
     }
     #viewer-canvas {
       width: 100%;
