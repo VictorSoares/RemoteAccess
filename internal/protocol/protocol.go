@@ -44,6 +44,7 @@ type SignalingMessage struct {
 	MAC         string              `json:"mac,omitempty"`
 	IsAdmin      bool                `json:"is_admin,omitempty"`
 	Version      string              `json:"version,omitempty"`
+	OS           string              `json:"os,omitempty"`
 	Passwordless bool                `json:"passwordless,omitempty"`
 	TargetID     string              `json:"targetId,omitempty"`
 	HostID      string              `json:"host_id,omitempty"`

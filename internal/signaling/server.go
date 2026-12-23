@@ -102,6 +102,7 @@ type Peer struct {
 	IsHost            bool            `json:"is_host"`
 	IsAdmin           bool            `json:"is_admin,omitempty"`
 	Version           string          `json:"version,omitempty"`
+	OS                string          `json:"os,omitempty"`
 	PasswordlessUntil time.Time       `json:"-"`
 	Password          string          `json:"password,omitempty"`
 	RemoteAddr     string          `json:"remote_addr"`
@@ -735,6 +736,9 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 			if msg.Version != "" {
 				peer.Version = msg.Version
 			}
+			if msg.OS != "" {
+				peer.OS = msg.OS
+			}
 			if msg.Passwordless {
 				peer.PasswordlessUntil = time.Now().Add(65 * time.Second)
 			} else {
@@ -1187,6 +1191,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 		IsHost          bool   `json:"is_host"`
 		IsAdmin         bool   `json:"is_admin"`
 		Version         string `json:"version,omitempty"`
+		OS              string `json:"os,omitempty"`
 		HasPassword     bool   `json:"has_password"`
 		PasswordlessSec int    `json:"passwordless_sec,omitempty"`
 		DurationSec    int    `json:"duration_sec"`
@@ -1291,6 +1296,7 @@ func (s *Server) HandleStats(w http.ResponseWriter, r *http.Request) {
 			IsHost:          p.IsHost,
 			IsAdmin:         p.IsAdmin,
 			Version:         p.Version,
+			OS:              p.OS,
 			HasPassword:     p.Password != "" && pwlessSec == 0,
 			PasswordlessSec: pwlessSec,
 			DurationSec:     int(time.Since(p.ConnectedAt).Seconds()),

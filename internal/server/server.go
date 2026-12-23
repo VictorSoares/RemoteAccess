@@ -744,6 +744,7 @@ func (s *LocalServer) syncRegistrationToCloud() {
 		MAC:          wol.GetPrimaryMACAddress(),
 		IsAdmin:      config.IsAdmin(),
 		Version:      protocol.AppVersion,
+		OS:           runtime.GOOS,
 		Passwordless: pwless,
 	})
 }
@@ -834,6 +835,7 @@ func (s *LocalServer) handleSetAlias(w http.ResponseWriter, r *http.Request) {
 			MAC:          wol.GetPrimaryMACAddress(),
 			IsAdmin:      config.IsAdmin(),
 			Version:      protocol.AppVersion,
+			OS:           runtime.GOOS,
 			Passwordless: s.isPasswordlessActive(),
 		})
 	}
@@ -913,6 +915,7 @@ func (s *LocalServer) handleSetPassword(w http.ResponseWriter, r *http.Request) 
 			MAC:          wol.GetPrimaryMACAddress(),
 			IsAdmin:      config.IsAdmin(),
 			Version:      protocol.AppVersion,
+			OS:           runtime.GOOS,
 			Passwordless: s.isPasswordlessActive(),
 		})
 	}
@@ -1053,6 +1056,7 @@ func (s *LocalServer) cloudSignalingLoop() {
 			MAC:          primaryMAC,
 			IsAdmin:      isAdmin,
 			Version:      protocol.AppVersion,
+			OS:           runtime.GOOS,
 			Passwordless: s.isPasswordlessActive(),
 		})
 		if err != nil {

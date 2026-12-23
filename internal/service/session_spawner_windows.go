@@ -72,6 +72,8 @@ func (s *RemoteAccessService) runSessionOrchestrator(ctx context.Context) {
 	var (
 		currentSessionID uint32 = 0xFFFFFFFF
 		activeWorker     *workerHandle
+		activeTray       *workerHandle
+		lastTrayAttempt  time.Time
 		workerMu         sync.Mutex
 	)
 
@@ -79,7 +81,18 @@ func (s *RemoteAccessService) runSessionOrchestrator(ctx context.Context) {
 		workerMu.Lock()
 		w := activeWorker
 		activeWorker = nil
+		t := activeTray
+		activeTray = nil
 		workerMu.Unlock()
+		if t != nil && t.isAlive() {
+			if proc, err := os.FindProcess(int(t.pid)); err == nil {
+				_ = proc.Kill()
+			}
+			select {
+			case <-t.done:
+			case <-time.After(1 * time.Second):
+			}
+		}
 		if w != nil && w.isAlive() {
 			log.Printf("[Orquestrador] Encerrando worker de sessão anterior (PID %d)...", w.pid)
 			if proc, err := os.FindProcess(int(w.pid)); err == nil {
@@ -113,6 +126,7 @@ func (s *RemoteAccessService) runSessionOrchestrator(ctx context.Context) {
 
 		workerMu.Lock()
 		workerAlive := activeWorker.isAlive()
+		trayAlive := activeTray.isAlive()
 		workerMu.Unlock()
 
 		// Se a sessão mudou (troca de usuário ou console reconectado) ou worker morreu, inicia na sessão ativa
@@ -137,8 +151,23 @@ func (s *RemoteAccessService) runSessionOrchestrator(ctx context.Context) {
 			// Aguarda a varredura inicial de instâncias do worker antes de subir a bandeja do usuário
 			go func(sID uint32) {
 				time.Sleep(1500 * time.Millisecond)
-				spawnUserTrayCompanion(sID)
+				t := spawnUserTrayCompanion(sID)
+				if t != nil {
+					workerMu.Lock()
+					activeTray = t
+					lastTrayAttempt = time.Now()
+					workerMu.Unlock()
+				}
 			}(sessionID)
+		} else if !trayAlive && time.Since(lastTrayAttempt) >= 10*time.Second {
+			workerMu.Lock()
+			lastTrayAttempt = time.Now()
+			workerMu.Unlock()
+			if t := spawnUserTrayCompanion(sessionID); t != nil {
+				workerMu.Lock()
+				activeTray = t
+				workerMu.Unlock()
+			}
 		}
 	}
 }
@@ -223,21 +252,32 @@ func launchInSession(baseToken windows.Token, sessionID uint32, args string, set
 }
 
 // spawnUserTrayCompanion lança o ícone de bandeja leve no contexto do usuário logado na sessão.
-func spawnUserTrayCompanion(sessionID uint32) {
+func spawnUserTrayCompanion(sessionID uint32) *workerHandle {
 	var hUserToken windows.Token
 	r1, _, _ := procWTSQueryUserToken.Call(uintptr(sessionID), uintptr(unsafe.Pointer(&hUserToken)))
 	if r1 == 0 {
-		return
+		return nil
 	}
 	defer hUserToken.Close()
 
 	pi, err := launchInSession(hUserToken, sessionID, "-tray-only -no-browser", false)
 	if err != nil {
 		log.Printf("[Orquestrador] Aviso ao iniciar bandeja do usuário na sessão %d: %v", sessionID, err)
-		return
+		return nil
 	}
 	_ = windows.CloseHandle(pi.Thread)
-	_ = windows.CloseHandle(pi.Process)
+
+	h := &workerHandle{
+		pid:    pi.ProcessId,
+		handle: pi.Process,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(h.done)
+		_, _ = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+		_ = windows.CloseHandle(pi.Process)
+	}()
+	return h
 }
 
 // spawnSessionWorker lança o RemoteAccess na sessão interativa (Sessão 1+) com privilégio SYSTEM

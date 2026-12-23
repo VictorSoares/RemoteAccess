@@ -2443,6 +2443,9 @@
               ? '<span class="badge-type badge-admin" style="background: rgba(168, 85, 247, 0.2); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4);">🛡️ ADMIN</span>'
               : '';
             const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
+            const osBadge = p.os === 'linux'
+              ? '<span class="badge-type" style="background: rgba(249, 115, 22, 0.16); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.35);">🐧 Linux</span>'
+              : (p.os === 'windows' ? '<span class="badge-type" style="background: rgba(14, 165, 233, 0.16); color: #7dd3fc; border: 1px solid rgba(14, 165, 233, 0.35);">🪟 Win</span>' : '');
             const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
               ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);">🔓 Livre (' + p.passwordless_sec + 's)</span>'
               : '';
@@ -2473,6 +2476,9 @@
               if (p.mac) {
                 secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fcd34d;" onclick="triggerServerWoL(\'' + p.mac + '\', \'' + hostLabel + '\')" title="Wake-on-LAN (WoL)">⚡</button>';
               }
+              if (p.version) {
+                secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #6ee7b7;" onclick="triggerUpdatePeer(\'' + p.id + '\', \'' + hostLabel + '\')" title="Atualizar apenas este PC (auto-update)">⬆️</button>';
+              }
               secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #93c5fd;" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'reboot\')" title="Reiniciar PC (exige senha)">🔄</button>';
               secondaryBtns += '<button class="btn-action btn-icon-compact" style="background: transparent; color: #fca5a5;" onclick="triggerPeerPower(\'' + p.id + '\', \'' + hostLabel + '\', ' + (!!p.has_password) + ', \'shutdown\')" title="Desligar PC (exige senha)">⏻</button>';
               if (p.blocked) {
@@ -2495,7 +2501,7 @@
                   '</div>' +
                   statusPill +
                 '</div>' +
-                '<div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">' + typeBadge + verBadge + adminBadge + pwlessBadge + monBadge + '</div>' +
+                '<div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">' + typeBadge + osBadge + verBadge + adminBadge + pwlessBadge + monBadge + '</div>' +
                 '<div class="bento-pc-meta">' +
                   '<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="' + escapeHtml(p.remote_addr || '') + '">' + escapeHtml(p.remote_addr || '') + (p.mac ? ' • ⚡ ' + escapeHtml(p.mac) : '') + '</span>' +
                   '<span>⏱️ ' + formatDuration(p.duration_sec) + '</span>' +
@@ -2529,6 +2535,9 @@
 
           const monCount = p.monitors || 1;
           const monBadge = monCount > 1 ? '<span class="badge-type badge-mon">🖥️ ' + monCount + ' Telas</span>' : '';
+          const osBadge = p.os === 'linux'
+            ? '<span class="badge-type" style="background: rgba(249, 115, 22, 0.16); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.35);">🐧 Linux</span>'
+            : (p.os === 'windows' ? '<span class="badge-type" style="background: rgba(14, 165, 233, 0.16); color: #7dd3fc; border: 1px solid rgba(14, 165, 233, 0.35);">🪟 Win</span>' : '');
           const pwlessBadge = (p.passwordless_sec && p.passwordless_sec > 0)
             ? '<span class="badge-type" style="background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45);" title="Acesso temporário sem senha liberado no PC">🔓 Livre (' + p.passwordless_sec + 's)</span>'
             : '';
@@ -2542,7 +2551,7 @@
               verBadge = '<span class="badge-type" style="background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);" title="Versão antiga sem suporte a auto-update">legado</span>';
             }
           }
-          const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + adminBadge + verBadge + pwlessBadge + monBadge + '</div>';
+          const typeContainer = '<div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">' + typeBadge + osBadge + adminBadge + verBadge + pwlessBadge + monBadge + '</div>';
 
           let statusHtml = '<span style="color: #4ade80; font-weight: 700;">🟢 Disponível</span>';
           if (p.blocked) {
@@ -2822,6 +2831,36 @@
           'Comando enviado para ' + (data.notified || 0) + ' dispositivo(s) conectado(s). Os clientes sem sessão ativa serão atualizados automaticamente.',
           '✅'
         );
+        refreshData();
+      } catch (err) {
+        await showModalAlert('Erro', 'Erro ao enviar comando de atualização.', '❌');
+      }
+    }
+
+    async function triggerUpdatePeer(id, alias) {
+      const ok = await showModalConfirm(
+        'Atualizar Dispositivo',
+        'Enviar comando de atualização automática para ' + alias + ' (' + formatID(id) + ')?',
+        '⬆️',
+        'Atualizar Agora',
+        'Cancelar'
+      );
+      if (!ok) return;
+      try {
+        const res = await fetch('/api/update', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Key': adminKey
+          },
+          body: JSON.stringify({ id: id })
+        });
+        if (!res.ok) {
+          const msg = await res.text();
+          await showModalAlert('Aviso', msg || 'Falha ao disparar atualização.', '⚠️');
+          return;
+        }
+        await showModalAlert('Atualização Enviada', 'Comando enviado para ' + alias + '. Se não estiver em sessão, atualizará em instantes.', '✅');
         refreshData();
       } catch (err) {
         await showModalAlert('Erro', 'Erro ao enviar comando de atualização.', '❌');

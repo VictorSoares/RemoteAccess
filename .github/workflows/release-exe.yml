@@ -1,0 +1,58 @@
+name: Build & Release RemoteAccess.exe
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'cmd/remoteaccess/**'
+      - 'internal/**'
+      - 'winres/**'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Build RemoteAccess.exe (Windows GUI)
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -trimpath -ldflags="-H=windowsgui -s -w" -o RemoteAccess.exe ./cmd/remoteaccess
+
+      - name: Sign RemoteAccess.exe (when SIGNING_CERT_PFX_B64 secret is set)
+        if: ${{ secrets.SIGNING_CERT_PFX_B64 != '' }}
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.SIGNING_CERT_PFX_B64 }}
+          PFX_PASS: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe nao encontrado" }
+          & $signtool sign /f $pfxPath /p $env:PFX_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 RemoteAccess.exe
+          Remove-Item $pfxPath -Force
+
+      - name: Publish latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: RemoteAccess Latest (v1.0.0)
+          files: RemoteAccess.exe
+          prerelease: false
+          make_latest: true
