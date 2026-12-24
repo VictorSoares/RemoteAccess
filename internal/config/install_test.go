@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -54,6 +55,9 @@ func TestRegisterAndUnregisterFromUninstall(t *testing.T) {
 }
 
 func TestCreateAndRemoveStartMenuShortcut(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Start Menu shortcuts exist only on Windows")
+	}
 	exePath, err := os.Executable()
 	if err != nil {
 		t.Fatalf("Could not get executable: %v", err)
