@@ -186,6 +186,8 @@ func TestTwoSimultaneousInstancesDoNotTakeover(t *testing.T) {
 		t.Fatalf("failed to stop isolated instance: %v", err)
 	}
 	_, _ = isolatedCmd.Process.Wait()
+	// Already reaped: on Windows a second Wait blocks forever on the released handle.
+	isolatedCmd.Process = nil
 
 	afterInfo := waitForHostInfo(t, primaryPort, 5*time.Second)
 	if afterInfo["id"] != primaryInfo["id"] {
