@@ -376,8 +376,32 @@
           </div>
         </div>
 
+        <div id="fleet-kpis" class="fleet-kpis">
+          <div class="fleet-kpi-tile">
+            <span class="fleet-kpi-label">🖥️ Hosts Online</span>
+            <span id="fleet-kpi-hosts" class="fleet-kpi-val">0</span>
+          </div>
+          <div class="fleet-kpi-tile">
+            <span class="fleet-kpi-label">🚀 Sessões Ativas</span>
+            <span id="fleet-kpi-sessions" class="fleet-kpi-val">0</span>
+          </div>
+          <div class="fleet-kpi-tile">
+            <span class="fleet-kpi-label">⚠️ Desatualizados</span>
+            <span id="fleet-kpi-outdated" class="fleet-kpi-val" style="color: #fcd34d;">0</span>
+          </div>
+          <div class="fleet-kpi-tile">
+            <span class="fleet-kpi-label">⏱️ Uptime Cluster</span>
+            <span id="fleet-kpi-uptime" class="fleet-kpi-val">00:00:00</span>
+          </div>
+        </div>
+
         <div class="fleet-toolbar">
           <input type="text" id="fleet-search-input" class="fleet-search-input" placeholder="🔍 Filtrar por nome, ID, IP ou versão..." oninput="renderFleetCards()">
+          <div class="fleet-filter-pills">
+            <button type="button" id="fleet-filter-all" class="fleet-filter-pill active" onclick="setFleetFilter('all')">Todos</button>
+            <button type="button" id="fleet-filter-outdated" class="fleet-filter-pill" onclick="setFleetFilter('outdated')">Desatualizados</button>
+            <button type="button" id="fleet-filter-admin" class="fleet-filter-pill" onclick="setFleetFilter('admin')">Admin</button>
+          </div>
           <span id="fleet-count-badge" class="badge-fixed">0 máquinas online</span>
         </div>
 

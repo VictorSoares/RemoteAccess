@@ -3632,8 +3632,10 @@ async function loadFleetTab(manual = false) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (authBox) authBox.style.display = 'none';
+    window._fleetLatestVersion = data.latest_version || '1.0.0';
     const rawList = Array.isArray(data.peers) ? data.peers : (Array.isArray(data.hosts) ? data.hosts : []);
-    fleetHostsCache = rawList.filter(p => p.is_host !== false);
+    fleetHostsCache = rawList;
+    updateFleetKPIs(data, rawList);
     renderFleetCards();
   } catch (err) {
     if (grid) {
@@ -3646,6 +3648,31 @@ async function loadFleetTab(manual = false) {
       if (currentTab === 'fleet') loadFleetTab(false);
     }, 5000);
   }
+}
+
+let activeFleetFilter = 'all';
+
+function setFleetFilter(mode) {
+  activeFleetFilter = mode;
+  ['all', 'outdated', 'admin'].forEach(m => {
+    const btn = document.getElementById('fleet-filter-' + m);
+    if (btn) btn.classList.toggle('active', m === mode);
+  });
+  renderFleetCards();
+}
+
+function updateFleetKPIs(data, peers) {
+  const latestVer = data.latest_version || '1.0.0';
+  const hosts = peers.filter(p => p.is_host !== false);
+  const outdated = hosts.filter(p => p.version !== latestVer).length;
+  const elH = document.getElementById('fleet-kpi-hosts');
+  const elS = document.getElementById('fleet-kpi-sessions');
+  const elO = document.getElementById('fleet-kpi-outdated');
+  const elU = document.getElementById('fleet-kpi-uptime');
+  if (elH) elH.textContent = String(data.host_count ?? hosts.length);
+  if (elS) elS.textContent = String(data.active_sessions ?? 0);
+  if (elO) elO.textContent = String(outdated);
+  if (elU) elU.textContent = formatFleetUptime(data.uptime_sec || 0);
 }
 
 function formatFleetUptime(sec) {
@@ -3662,12 +3689,15 @@ function renderFleetCards() {
   const query = (document.getElementById('fleet-search-input')?.value || '').trim().toLowerCase();
   if (!grid) return;
 
+  const latestVer = window._fleetLatestVersion || '1.0.0';
   const myIdClean = (myHostInfo.id || '').replace(/\D/g, '');
   const filtered = fleetHostsCache.filter(h => {
+    if (activeFleetFilter === 'outdated' && (!h.is_host || h.version === latestVer)) return false;
+    if (activeFleetFilter === 'admin' && !h.is_admin) return false;
     if (!query) return true;
     const ip = h.remote_addr || h.ip || '';
     const hay = `${h.alias || ''} ${h.id || ''} ${ip} ${h.version || ''} ${h.os || ''}`.toLowerCase();
-    return hay.includes(query);
+    return hay.includes(query) || String(h.id || '').includes(query.replace(/\s+/g, ''));
   });
 
   if (countBadge) {
@@ -3681,55 +3711,209 @@ function renderFleetCards() {
 
   grid.innerHTML = filtered.map(h => {
     const cleanId = String(h.id || '').replace(/\D/g, '');
-    const fmtId = cleanId.length === 6 ? `${cleanId.slice(0, 3)} ${cleanId.slice(3)}` : cleanId;
+    const fmtId = cleanId.length === 6 ? `${cleanId.slice(0, 3)} ${cleanId.slice(3)}` : (h.id || cleanId);
+    const isHost = h.is_host !== false;
     const isSelf = myIdClean && cleanId === myIdClean;
-    const verBadge = h.version ? `<span class="fleet-badge ver">${escapeHtmlFleet(h.version)}</span>` : '<span class="fleet-badge">legado</span>';
+    const monCount = h.monitors || 1;
+
+    const typeBadge = isHost
+      ? '<span class="fleet-badge" style="background:rgba(59,130,246,0.18);color:#93c5fd;border-color:rgba(59,130,246,0.35);">🖥️ HOST</span>'
+      : '<span class="fleet-badge">🚀 CLIENTE</span>';
+    const osBadge = h.os === 'linux'
+      ? '<span class="fleet-badge" style="background:rgba(249,115,22,0.16);color:#fdba74;border-color:rgba(249,115,22,0.35);">🐧 Linux</span>'
+      : (h.os === 'windows' ? '<span class="fleet-badge" style="background:rgba(14,165,233,0.16);color:#7dd3fc;border-color:rgba(14,165,233,0.35);">🪟 Win</span>' : (h.os ? `<span class="fleet-badge">${escapeHtmlFleet(h.os)}</span>` : ''));
+    let verBadge = '';
+    if (isHost) {
+      if (h.version && h.version === latestVer) {
+        verBadge = `<span class="fleet-badge ver">v${escapeHtmlFleet(h.version)}</span>`;
+      } else if (h.version) {
+        verBadge = `<span class="fleet-badge" style="background:rgba(245,158,11,0.18);color:#fcd34d;border-color:rgba(245,158,11,0.35);">v${escapeHtmlFleet(h.version)}</span>`;
+      } else {
+        verBadge = '<span class="fleet-badge">legado</span>';
+      }
+    }
     const adminBadge = h.is_admin ? '<span class="fleet-badge admin">🛡️ ADMIN</span>' : '';
-    const osBadge = h.os ? `<span class="fleet-badge">${escapeHtmlFleet(h.os)}</span>` : '';
-    const isPwdless = !!h.passwordless || (Number(h.passwordless_sec) || 0) > 0;
-    const pwdless = isPwdless ? '<span class="fleet-badge ver">🔓 Sem Senha</span>' : '';
+    const pwSec = Number(h.passwordless_sec) || 0;
+    const isPwdless = !!h.passwordless || pwSec > 0;
+    const pwdless = isPwdless ? `<span class="fleet-badge" style="background:rgba(245,158,11,0.22);color:#fcd34d;border-color:rgba(245,158,11,0.45);">🔓 Livre${pwSec > 0 ? ' (' + pwSec + 's)' : ''}</span>` : '';
+    const inputLockBadge = h.input_blocked ? '<span class="fleet-badge" style="background:rgba(239,68,68,0.2);color:#fca5a5;border-color:rgba(239,68,68,0.45);">🚫 Entrada Travada</span>' : '';
+    const monBadge = monCount > 1 ? `<span class="fleet-badge">🖥️ ${monCount} Telas</span>` : '';
+
+    let statusPill = '<span class="fleet-badge ver">● Online</span>';
+    if (h.blocked) {
+      statusPill = '<span class="fleet-badge" style="background:rgba(239,68,68,0.18);color:#f87171;">🚫 Bloqueado</span>';
+    } else if (h.status && h.status.includes('Em Sessão')) {
+      statusPill = `<span class="fleet-badge" style="background:rgba(239,68,68,0.18);color:#f87171;">🔴 ${escapeHtmlFleet(h.status)}</span>`;
+    } else if (h.active_target_id) {
+      statusPill = '<span class="fleet-badge" style="background:rgba(239,68,68,0.18);color:#f87171;">🔴 Em Sessão</span>';
+    }
+
     const ipText = h.remote_addr || h.ip || '-';
+    const macPart = h.mac ? ` • ⚡ ${escapeHtmlFleet(h.mac)}` : '';
     const uptimeText = h.uptime || formatFleetUptime(h.duration_sec);
+    const hasPwd = typeof h.has_password === 'boolean' ? h.has_password : !isPwdless;
+    const safeLabel = escapeHtmlFleet(h.alias || h.id || cleanId);
+
+    let secondaryBtns = '';
+    if (isHost) {
+      secondaryBtns += `<button class="fleet-btn-icon" style="color:#7dd3fc;" onclick="fleetOpenFiles('${escapeHtmlFleet(cleanId)}', ${hasPwd})" title="Enviar/Gerenciar Arquivos e Fila de Transferência">📁</button>`;
+      if (h.mac) {
+        secondaryBtns += `<button class="fleet-btn-icon" style="color:#fcd34d;" onclick="fleetTriggerWoL('${escapeHtmlFleet(h.mac)}', '${safeLabel}')" title="Wake-on-LAN (WoL)">⚡</button>`;
+      }
+      if (h.version) {
+        secondaryBtns += `<button class="fleet-btn-icon" style="color:#6ee7b7;" onclick="fleetTriggerUpdate('${escapeHtmlFleet(cleanId)}', '${safeLabel}')" title="Atualizar apenas este PC (auto-update)">⬆️</button>`;
+      }
+      secondaryBtns += `<button class="fleet-btn-icon" style="color:#93c5fd;" onclick="fleetTriggerPower('${escapeHtmlFleet(cleanId)}', '${safeLabel}', ${hasPwd}, 'reboot')" title="Reiniciar PC (exige senha)">🔄</button>`;
+      secondaryBtns += `<button class="fleet-btn-icon" style="color:#fca5a5;" onclick="fleetTriggerPower('${escapeHtmlFleet(cleanId)}', '${safeLabel}', ${hasPwd}, 'shutdown')" title="Desligar PC (exige senha)">⏻</button>`;
+      if (h.blocked) {
+        secondaryBtns += `<button class="fleet-btn-icon" style="color:#6ee7b7;" onclick="fleetToggleBlock('${escapeHtmlFleet(cleanId)}', false)" title="Desbloquear acesso ao host">🔓</button>`;
+      } else {
+        secondaryBtns += `<button class="fleet-btn-icon" style="color:#fcd34d;" onclick="fleetToggleBlock('${escapeHtmlFleet(cleanId)}', true)" title="Bloquear acesso ao host">🔒</button>`;
+      }
+      if (h.os !== 'linux') {
+        const nextBlock = !h.input_blocked;
+        const lockColor = h.input_blocked ? '#fca5a5' : '#cbd5e1';
+        const lockTip = h.input_blocked ? 'Destravar teclado e mouse do PC' : 'Travar teclado e mouse do PC (sem abrir tela)';
+        secondaryBtns += `<button class="fleet-btn-icon" style="color:${lockColor};" onclick="fleetToggleBlockInput('${escapeHtmlFleet(cleanId)}', '${safeLabel}', ${hasPwd}, ${nextBlock})" title="${lockTip}">${h.input_blocked ? '🔓⌨️' : '🚫'}</button>`;
+      }
+    }
+    secondaryBtns += `<button class="fleet-btn-icon" style="color:#fca5a5;" onclick="fleetKickPeer('${escapeHtmlFleet(h.id || cleanId)}')" title="Encerrar (Kill)">✕</button>`;
 
     return `
       <div class="fleet-card bento-enter">
         <div class="fleet-card-head">
-          <div>
+          <div style="min-width: 0;">
             <div class="fleet-card-title">${escapeHtmlFleet(h.alias || 'Computador Remoto')}</div>
-            <span class="fleet-card-id">${escapeHtmlFleet(fmtId)}</span>
+            <button type="button" class="fleet-card-id" style="border:1px solid var(--border);cursor:pointer;margin-top:4px;" onclick="fleetCopyID('${escapeHtmlFleet(cleanId)}')" title="Copiar ID">${escapeHtmlFleet(fmtId)} 📋</button>
           </div>
-          <span class="status-dot-live" title="Online no cluster"></span>
+          ${statusPill}
         </div>
         <div class="fleet-badges">
-          ${verBadge}${adminBadge}${osBadge}${pwdless}
+          ${typeBadge}${osBadge}${verBadge}${adminBadge}${pwdless}${inputLockBadge}${monBadge}
         </div>
         <div class="fleet-meta">
-          <span>🌐 ${escapeHtmlFleet(ipText)}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtmlFleet(ipText)}">${escapeHtmlFleet(ipText)}${macPart}</span>
           <span>⏱️ ${escapeHtmlFleet(uptimeText)}</span>
         </div>
-        <div class="fleet-card-actions">
-          <button class="fleet-btn-connect" ${isSelf ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''} onclick="connectFromFleet('${escapeHtmlFleet(cleanId)}', ${isPwdless})">
-            ${isSelf ? '💻 Este PC' : '🚀 Acessar'}
-          </button>
+        <div class="fleet-card-actions" style="align-items:center;justify-content:space-between;flex-wrap:wrap;">
+          ${isHost
+            ? `<button class="fleet-btn-connect" ${isSelf ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''} onclick="connectFromFleet('${escapeHtmlFleet(cleanId)}', ${!hasPwd})">${isSelf ? '💻 Este PC' : '🚀 Acessar'}</button>`
+            : '<span style="flex:1;font-size:0.75rem;color:var(--text-muted);">Controlador web</span>'}
+          <div class="fleet-actions-strip">${secondaryBtns}</div>
         </div>
       </div>
     `;
   }).join('');
 }
 
+async function fleetCloudPost(path, body) {
+  const adminKey = localStorage.getItem('ra_admin_key') || '';
+  const headers = { 'Content-Type': 'application/json' };
+  if (adminKey) headers['X-Admin-Key'] = adminKey;
+  const res = await fetch('/api/cloud-action?path=' + encodeURIComponent(path), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body || {})
+  });
+  let payload = {};
+  try { payload = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    throw new Error(payload.message || ('HTTP ' + res.status));
+  }
+  return payload;
+}
+
+function fleetCopyID(id) {
+  navigator.clipboard?.writeText(id);
+}
+
+async function resolveFleetPassword(targetId, hasPwd, promptTitle) {
+  if (!hasPwd) return '';
+  try {
+    const saved = JSON.parse(localStorage.getItem('remoteaccess_recent') || '[]');
+    const match = saved.find(item => String(item.id || '').replace(/\D/g, '') === targetId);
+    if (match && match.pwd) return match.pwd;
+  } catch (e) {}
+  return await showModalPrompt(promptTitle || 'Senha de Acesso', `Digite a senha do computador ${targetId}:`, '', '🔑', 'Confirmar', 'Cancelar', 'password');
+}
+
+async function fleetOpenFiles(targetId, hasPwd) {
+  const pwd = await resolveFleetPassword(targetId, hasPwd, 'Gerenciador de Arquivos');
+  if (pwd === null) return;
+  isFileManagerOnlyMode = true;
+  const idInput = document.getElementById('target-id');
+  const pwdInput = document.getElementById('target-pwd');
+  if (idInput) idInput.value = targetId;
+  if (pwdInput) pwdInput.value = pwd;
+  switchTab('client');
+  connectToRemote();
+}
+
+async function fleetTriggerWoL(mac, label) {
+  try {
+    await fleetCloudPost('/api/wol', { mac });
+    await showModalAlert('Wake-on-LAN Enviado', `Pacote mágico enviado para ${label} (${mac}).`, '⚡');
+  } catch (err) {
+    await showModalAlert('Erro no WoL', err.message, '⚠️');
+  }
+}
+
+async function fleetTriggerUpdate(id, label) {
+  try {
+    await fleetCloudPost('/api/update-peers', { peer_id: id });
+    await showModalAlert('Atualização Solicitada', `Comando de auto-update enviado para ${label}.`, '⬆️');
+  } catch (err) {
+    await showModalAlert('Erro no Auto-Update', err.message, '⚠️');
+  }
+}
+
+async function fleetTriggerPower(id, label, hasPwd, action) {
+  const pwd = await resolveFleetPassword(id, hasPwd, action === 'reboot' ? 'Reiniciar PC Remoto' : 'Desligar PC Remoto');
+  if (pwd === null) return;
+  try {
+    await fleetCloudPost('/api/power', { target_id: id, action, password: pwd });
+    await showModalAlert('Comando Enviado', `Comando "${action}" enviado para ${label}.`, action === 'reboot' ? '🔄' : '⏻');
+  } catch (err) {
+    await showModalAlert('Erro de Energia', err.message, '⚠️');
+  }
+}
+
+async function fleetToggleBlock(id, block) {
+  try {
+    await fleetCloudPost('/api/block', { peer_id: id, block });
+    await loadFleetTab(false);
+  } catch (err) {
+    await showModalAlert('Erro ao Bloquear/Desbloquear', err.message, '⚠️');
+  }
+}
+
+async function fleetToggleBlockInput(id, label, hasPwd, block) {
+  const pwd = await resolveFleetPassword(id, hasPwd, block ? 'Travar Entrada Física' : 'Destravar Entrada Física');
+  if (pwd === null) return;
+  try {
+    await fleetCloudPost('/api/block-input', { target_id: id, block, password: pwd });
+    await loadFleetTab(false);
+  } catch (err) {
+    await showModalAlert('Erro ao Controlar Entrada', err.message, '⚠️');
+  }
+}
+
+async function fleetKickPeer(id) {
+  try {
+    await fleetCloudPost('/api/kick', { peer_id: id });
+    await loadFleetTab(false);
+  } catch (err) {
+    await showModalAlert('Erro ao Encerrar', err.message, '⚠️');
+  }
+}
+
 async function connectFromFleet(targetId, isPasswordless) {
+  isFileManagerOnlyMode = false;
   let pwd = '';
   if (!isPasswordless) {
-    try {
-      const saved = JSON.parse(localStorage.getItem('remoteaccess_recent') || '[]');
-      const match = saved.find(item => String(item.id || '').replace(/\D/g, '') === targetId);
-      if (match && match.pwd) pwd = match.pwd;
-    } catch (e) {}
-    if (!pwd) {
-      const entered = await showModalPrompt('Senha de Acesso', `Digite a senha do computador ${targetId}:`, '', '🔑', 'Conectar', 'Cancelar', 'password');
-      if (entered === null) return;
-      pwd = entered;
-    }
+    const entered = await resolveFleetPassword(targetId, true, 'Senha de Acesso');
+    if (entered === null) return;
+    pwd = entered;
   }
   const idInput = document.getElementById('target-id');
   const pwdInput = document.getElementById('target-pwd');
