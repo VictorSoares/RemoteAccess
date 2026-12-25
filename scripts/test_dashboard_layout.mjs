@@ -8,6 +8,11 @@ if (!fs.existsSync(dashboardPath)) {
   console.error('dashboard.html not found:', dashboardPath);
   process.exit(1);
 }
+const desktopWebPath = path.resolve('internal/server/web/index.html');
+if (!fs.existsSync(desktopWebPath)) {
+  console.error('desktop web index.html not found:', desktopWebPath);
+  process.exit(1);
+}
 
 const viewports = [
   { name: '1920x1080', width: 1920, height: 1080 },
@@ -87,6 +92,34 @@ try {
       console.log(`[PASS] ${vp.name} dockWidth=${dockCheck.dockWidth}px (viewport=${dockCheck.vw}px, exitRight=${dockCheck.exitRight}px)`);
     }
 
+    await page.close();
+  }
+
+  // 3. Check Desktop .exe local web UI (internal/server/web/index.html)
+  const desktopViewports = [
+    { name: '1920x1080', width: 1920, height: 1080 },
+    { name: '1366x768', width: 1366, height: 768 },
+    { name: '960x720', width: 960, height: 720 },
+  ];
+  for (const vp of desktopViewports) {
+    const page = await browser.newPage({ viewport: { width: vp.width, height: vp.height } });
+    await page.goto(pathToFileURL(desktopWebPath).href, { waitUntil: 'domcontentloaded' });
+    for (const tab of ['host', 'client', 'fleet']) {
+      await page.evaluate((t) => {
+        if (typeof switchTab === 'function') switchTab(t);
+      }, tab);
+      await page.waitForTimeout(80);
+      const ov = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      if (ov.scrollW > ov.clientW + 2) {
+        console.error(`[FAIL] DesktopUI ${vp.name} (${tab}) overflow: scrollWidth=${ov.scrollW} > clientWidth=${ov.clientW}`);
+        failed = true;
+      } else {
+        console.log(`[PASS] DesktopUI ${vp.name} (${tab}) scrollW=${ov.scrollW} <= clientW=${ov.clientW}`);
+      }
+    }
     await page.close();
   }
 } finally {

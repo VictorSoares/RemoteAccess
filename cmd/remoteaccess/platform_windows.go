@@ -408,6 +408,7 @@ func startWindowSizeGuard() {
 
 			var targetHWND uintptr
 			var iconApplied bool
+			var maximizedOnce bool
 			findCb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
 				if !isVis(hwnd) {
 					return 1
@@ -423,6 +424,7 @@ func startWindowSizeGuard() {
 				if targetHWND == 0 || !isVis(targetHWND) {
 					targetHWND = 0
 					iconApplied = false
+					maximizedOnce = false
 					procEnumWindows.Call(findCb, 0)
 				}
 
@@ -449,6 +451,14 @@ func startWindowSizeGuard() {
 					if isMin != 0 {
 						continue
 					}
+					if !maximizedOnce {
+						maximizedOnce = true
+						isMaxInit, _, _ := procIsZoomed.Call(targetHWND)
+						if isMaxInit == 0 {
+							procShowWindow.Call(targetHWND, 3) // SW_MAXIMIZE
+							continue
+						}
+					}
 					isMax, _, _ := procIsZoomed.Call(targetHWND)
 					if isMax != 0 {
 						continue
@@ -459,8 +469,16 @@ func startWindowSizeGuard() {
 					if ret != 0 {
 						w := r.right - r.left
 						h := r.bottom - r.top
-						if w != 960 || h != 720 {
-							procSetWindowPos.Call(targetHWND, 0, 0, 0, 960, 720, 0x0002|0x0004|0x0010)
+						if w < 540 || h < 580 {
+							newW := w
+							newH := h
+							if newW < 540 {
+								newW = 540
+							}
+							if newH < 580 {
+								newH = 580
+							}
+							procSetWindowPos.Call(targetHWND, 0, 0, 0, uintptr(newW), uintptr(newH), 0x0002|0x0004|0x0010)
 						}
 					}
 				}
@@ -492,7 +510,8 @@ func runNativeAppWindow(url string) {
 				fmt.Sprintf("--app=%s", url),
 				fmt.Sprintf("--user-data-dir=%s", profileDir),
 				"--app-id=RemoteAccess.Portable",
-				"--window-size=960,720",
+				"--start-maximized",
+				"--window-size=1280,820",
 				"--new-window",
 				"--no-first-run",
 				"--no-default-browser-check",

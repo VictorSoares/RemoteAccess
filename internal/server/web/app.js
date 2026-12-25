@@ -343,6 +343,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   loadRecentConnections();
+  initFloatingTooltips();
   await fetchHostInfo();
   await fetchSystemInfo();
   await refreshLogs();
@@ -361,8 +362,15 @@ function switchTab(tab) {
   currentTab = tab;
   document.getElementById('tab-host-btn').classList.toggle('active', tab === 'host');
   document.getElementById('tab-client-btn').classList.toggle('active', tab === 'client');
+  const fleetBtn = document.getElementById('tab-fleet-btn');
+  if (fleetBtn) fleetBtn.classList.toggle('active', tab === 'fleet');
   document.getElementById('host-view').style.display = tab === 'host' ? 'block' : 'none';
   document.getElementById('client-view').style.display = tab === 'client' ? 'block' : 'none';
+  const fleetView = document.getElementById('fleet-view');
+  if (fleetView) fleetView.style.display = tab === 'fleet' ? 'block' : 'none';
+  if (tab === 'fleet') {
+    loadFleetTab();
+  }
 }
 
 let isInputBlocked = false;
@@ -3500,6 +3508,227 @@ function fmClearFinishedQueue() {
     const emptyEl = document.getElementById('fm-queue-empty');
     if (emptyEl) emptyEl.style.display = 'block';
   }
+}
+
+// =====================================================
+// Floating Tooltips (70ms hover, viewport clamped)
+// =====================================================
+function initFloatingTooltips() {
+  const tip = document.getElementById('ra-tooltip');
+  if (!tip) return;
+  let showTimer = null;
+  let activeEl = null;
+
+  function positionTip(el) {
+    const rect = el.getBoundingClientRect();
+    tip.style.left = '0px';
+    tip.style.top = '0px';
+    const tipRect = tip.getBoundingClientRect();
+    let left = rect.left + (rect.width / 2) - (tipRect.width / 2);
+    let top = rect.top - tipRect.height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    if (left < 8) left = 8;
+    if (left + tipRect.width > window.innerWidth - 8) {
+      left = window.innerWidth - tipRect.width - 8;
+    }
+    tip.style.left = Math.round(left) + 'px';
+    tip.style.top = Math.round(top) + 'px';
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    const target = e.target.closest('[title], [data-tooltip]');
+    if (!target) return;
+    const rawTitle = target.getAttribute('title');
+    if (rawTitle) {
+      target.setAttribute('data-tooltip', rawTitle);
+      target.removeAttribute('title');
+    }
+    const text = target.getAttribute('data-tooltip');
+    if (!text) return;
+    activeEl = target;
+    clearTimeout(showTimer);
+    showTimer = setTimeout(() => {
+      if (activeEl !== target) return;
+      tip.textContent = text;
+      tip.classList.add('visible');
+      positionTip(target);
+    }, 70);
+  });
+
+  document.addEventListener('mouseout', (e) => {
+    const target = e.target.closest('[data-tooltip]');
+    if (!target || target !== activeEl) return;
+    if (e.relatedTarget && target.contains(e.relatedTarget)) return;
+    clearTimeout(showTimer);
+    activeEl = null;
+    tip.classList.remove('visible');
+  });
+
+  document.addEventListener('mousedown', () => {
+    clearTimeout(showTimer);
+    tip.classList.remove('visible');
+  });
+}
+
+// =====================================================
+// Fleet Cloud Tab (Frota na Nuvem)
+// =====================================================
+let fleetHostsCache = [];
+let fleetPollTimer = null;
+
+function getCloudHttpBase() {
+  let raw = (myHostInfo.signalingURL || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('wss://')) raw = 'https://' + raw.slice(6);
+  else if (raw.startsWith('ws://')) raw = 'http://' + raw.slice(5);
+  else if (!raw.startsWith('http://') && !raw.startsWith('https://')) raw = 'https://' + raw;
+  return raw.replace(/\/ws\/?$/, '').replace(/\/$/, '');
+}
+
+function openCloudPanelExternal() {
+  const base = getCloudHttpBase();
+  if (!base) {
+    showModalAlert('Servidor não configurado', 'Configure a URL do servidor de sinalização primeiro.', '⚠️');
+    return;
+  }
+  window.open(base, '_blank', 'noopener');
+}
+
+function escapeHtmlFleet(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function authFleetAdmin() {
+  const input = document.getElementById('fleet-admin-key-input');
+  const key = input ? input.value.trim() : '';
+  if (!key) return;
+  localStorage.setItem('ra_admin_key', key);
+  await loadFleetTab(true);
+}
+
+async function loadFleetTab(manual = false) {
+  const grid = document.getElementById('fleet-cards-grid');
+  const authBox = document.getElementById('fleet-auth-box');
+  const base = getCloudHttpBase();
+  if (!base) {
+    if (grid) grid.innerHTML = '<span class="empty-state-text">URL do servidor de sinalização não configurada.</span>';
+    return;
+  }
+
+  if (manual && grid) {
+    grid.innerHTML = '<span class="empty-state-text">⏳ Carregando máquinas online...</span>';
+  }
+
+  const adminKey = localStorage.getItem('ra_admin_key') || '';
+  const headers = {};
+  if (adminKey) headers['X-Admin-Key'] = adminKey;
+
+  try {
+    const res = await fetch(base + '/api/stats', { headers });
+    if (res.status === 401 || res.status === 403) {
+      if (authBox) authBox.style.display = 'flex';
+      if (grid) grid.innerHTML = '<span class="empty-state-text">Informe a Admin Key acima para visualizar a frota.</span>';
+      return;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (authBox) authBox.style.display = 'none';
+    fleetHostsCache = Array.isArray(data.hosts) ? data.hosts : [];
+    renderFleetCards();
+  } catch (err) {
+    if (grid) {
+      grid.innerHTML = '<span class="empty-state-text">Erro ao consultar cluster (' + escapeHtmlFleet(err.message) + ').</span>';
+    }
+  }
+
+  if (!fleetPollTimer) {
+    fleetPollTimer = setInterval(() => {
+      if (currentTab === 'fleet') loadFleetTab(false);
+    }, 5000);
+  }
+}
+
+function renderFleetCards() {
+  const grid = document.getElementById('fleet-cards-grid');
+  const countBadge = document.getElementById('fleet-count-badge');
+  const query = (document.getElementById('fleet-search-input')?.value || '').trim().toLowerCase();
+  if (!grid) return;
+
+  const myIdClean = (myHostInfo.id || '').replace(/\D/g, '');
+  const filtered = fleetHostsCache.filter(h => {
+    if (!query) return true;
+    const hay = `${h.alias || ''} ${h.id || ''} ${h.ip || ''} ${h.version || ''} ${h.os || ''}`.toLowerCase();
+    return hay.includes(query);
+  });
+
+  if (countBadge) {
+    countBadge.textContent = `${filtered.length} máquina${filtered.length === 1 ? '' : 's'} online`;
+  }
+
+  if (filtered.length === 0) {
+    grid.innerHTML = '<span class="empty-state-text">Nenhuma máquina encontrada no cluster.</span>';
+    return;
+  }
+
+  grid.innerHTML = filtered.map(h => {
+    const cleanId = String(h.id || '').replace(/\D/g, '');
+    const fmtId = cleanId.length === 6 ? `${cleanId.slice(0, 3)} ${cleanId.slice(3)}` : cleanId;
+    const isSelf = myIdClean && cleanId === myIdClean;
+    const verBadge = h.version ? `<span class="fleet-badge ver">${escapeHtmlFleet(h.version)}</span>` : '<span class="fleet-badge">legado</span>';
+    const adminBadge = h.is_admin ? '<span class="fleet-badge admin">🛡️ ADMIN</span>' : '';
+    const osBadge = h.os ? `<span class="fleet-badge">${escapeHtmlFleet(h.os)}</span>` : '';
+    const pwdless = h.passwordless ? '<span class="fleet-badge ver">🔓 Sem Senha</span>' : '';
+
+    return `
+      <div class="fleet-card bento-enter">
+        <div class="fleet-card-head">
+          <div>
+            <div class="fleet-card-title">${escapeHtmlFleet(h.alias || 'Computador Remoto')}</div>
+            <span class="fleet-card-id">${escapeHtmlFleet(fmtId)}</span>
+          </div>
+          <span class="status-dot-live" title="Online no cluster"></span>
+        </div>
+        <div class="fleet-badges">
+          ${verBadge}${adminBadge}${osBadge}${pwdless}
+        </div>
+        <div class="fleet-meta">
+          <span>🌐 ${escapeHtmlFleet(h.ip || '-')}</span>
+          <span>⏱️ ${escapeHtmlFleet(h.uptime || '00:00:00')}</span>
+        </div>
+        <div class="fleet-card-actions">
+          <button class="fleet-btn-connect" ${isSelf ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''} onclick="connectFromFleet('${escapeHtmlFleet(cleanId)}', ${!!h.passwordless})">
+            ${isSelf ? '💻 Este PC' : '🚀 Acessar'}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function connectFromFleet(targetId, isPasswordless) {
+  let pwd = '';
+  if (!isPasswordless) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('remoteaccess_recent') || '[]');
+      const match = saved.find(item => String(item.id || '').replace(/\D/g, '') === targetId);
+      if (match && match.pwd) pwd = match.pwd;
+    } catch (e) {}
+    if (!pwd) {
+      const entered = await showModalPrompt('Senha de Acesso', `Digite a senha do computador ${targetId}:`, '', '🔑', 'Conectar', 'Cancelar', 'password');
+      if (entered === null) return;
+      pwd = entered;
+    }
+  }
+  const idInput = document.getElementById('target-id');
+  const pwdInput = document.getElementById('target-pwd');
+  if (idInput) idInput.value = targetId;
+  if (pwdInput) pwdInput.value = pwd;
+  switchTab('client');
+  connectToRemote();
 }
 
 

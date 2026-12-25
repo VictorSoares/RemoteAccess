@@ -77,6 +77,14 @@
           <span class="tab-desc">Conectar a outra máquina</span>
         </div>
       </button>
+
+      <button id="tab-fleet-btn" class="tab-item" onclick="switchTab('fleet')">
+        <span class="tab-icon">🌐</span>
+        <div class="tab-info">
+          <span class="tab-name">Frota na Nuvem</span>
+          <span class="tab-desc">PCs online no cluster</span>
+        </div>
+      </button>
     </div>
 
     <!-- HOST VIEW (Servidor / Permitir Controle) -->
@@ -170,9 +178,9 @@
         </div>
       </div>
 
-      <div class="grid-layout">
+      <div class="bento-hero-grid">
         <!-- Credentials Card -->
-        <div class="card card-credentials">
+        <div class="card card-credentials bento-enter">
           <div class="card-header">
             <div class="card-title-wrap">
               <h2 class="card-title">Acesso Não Supervisionado</h2>
@@ -269,17 +277,19 @@
         </div>
 
         <!-- Embedded Live Host Terminal / Diagnostics -->
-        <div class="card card-terminal">
-          <div class="card-header">
-            <div class="card-title-wrap">
-              <h2 class="card-title">Console de Eventos</h2>
-              <span class="card-subtitle">Atividade do servidor e conexões ativas</span>
+        <div class="bento-col-side">
+          <div class="card card-terminal bento-enter" style="animation-delay: 0.06s;">
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <h2 class="card-title">Console de Eventos</h2>
+                <span class="card-subtitle">Atividade do servidor e conexões ativas</span>
+              </div>
+              <button class="btn-copy-mini" onclick="refreshLogs()" title="Atualizar eventos agora">🔄 Atualizar</button>
             </div>
-            <button class="btn-copy-mini" onclick="refreshLogs()">🔄 Atualizar</button>
-          </div>
-          
-          <div id="host-terminal-logs" class="terminal-body">
-            Conectando ao sistema...
+            
+            <div id="host-terminal-logs" class="terminal-body">
+              Conectando ao sistema...
+            </div>
           </div>
         </div>
       </div>
@@ -337,6 +347,42 @@
           <div id="recent-list" class="recent-grid">
             <span class="empty-state-text">Nenhum computador salvo recentemente.</span>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FLEET VIEW (Frota na Nuvem) -->
+    <section id="fleet-view" class="view-panel" style="display: none;">
+      <div class="card bento-enter">
+        <div class="card-header">
+          <div class="card-title-wrap">
+            <h2 class="card-title"><span class="status-dot-live" style="margin-right: 8px;"></span>Frota na Nuvem (Cluster)</h2>
+            <span class="card-subtitle">Visualize e conecte-se aos computadores online no servidor de sinalização</span>
+          </div>
+          <div style="display: flex; gap: 0.5rem; align-items: center;">
+            <button class="btn-copy-mini" onclick="loadFleetTab(true)" title="Atualizar lista de máquinas online">🔄 Atualizar</button>
+            <button class="btn-copy-mini btn-edit" onclick="openCloudPanelExternal()" title="Abrir painel completo no navegador">🌐 Painel Web</button>
+          </div>
+        </div>
+
+        <div id="fleet-auth-box" class="fleet-auth-box" style="display: none;">
+          <div>
+            <div style="font-weight: 700; color: #f8fafc; font-size: 0.92rem;">🔐 Autenticação de Administrador</div>
+            <div style="font-size: 0.8rem; color: var(--text-muted);">Informe a Admin Key do cluster para listar todas as máquinas online.</div>
+          </div>
+          <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+            <input type="password" id="fleet-admin-key-input" class="fleet-search-input" style="min-width: 190px;" placeholder="Admin Key..." onkeydown="if(event.key==='Enter') authFleetAdmin()">
+            <button class="btn-copy-mini btn-edit" onclick="authFleetAdmin()">🔓 Entrar</button>
+          </div>
+        </div>
+
+        <div class="fleet-toolbar">
+          <input type="text" id="fleet-search-input" class="fleet-search-input" placeholder="🔍 Filtrar por nome, ID, IP ou versão..." oninput="renderFleetCards()">
+          <span id="fleet-count-badge" class="badge-fixed">0 máquinas online</span>
+        </div>
+
+        <div id="fleet-cards-grid" class="fleet-cards-grid">
+          <span class="empty-state-text">Abra esta aba para carregar os computadores online na nuvem.</span>
         </div>
       </div>
     </section>
@@ -710,6 +756,7 @@
     </div>
   </div>
 
+  <div id="ra-tooltip" role="tooltip"></div>
   <script src="app.js"></script>
 </body>
 </html>
