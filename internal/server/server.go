@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -206,6 +207,7 @@ func (s *LocalServer) Start(port int) error {
 	mux.HandleFunc("/api/auth", s.Signaling.HandleAuth)
 
 	mux.HandleFunc("/api/host-info", s.handleHostInfo)
+	mux.HandleFunc("/api/cloud-fleet", s.handleCloudFleet)
 	mux.HandleFunc("/api/host-passwordless", s.handleHostPasswordless)
 	mux.HandleFunc("/api/set-alias", s.handleSetAlias)
 	mux.HandleFunc("/api/set-password", s.handleSetPassword)
@@ -718,6 +720,47 @@ func (s *LocalServer) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		"passwordless_remaining_sec": pwlessRemaining,
 		"update_error":              lastUpdateError,
 	})
+}
+
+func (s *LocalServer) handleCloudFleet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.RLock()
+	sigURL := s.Config.Data.SignalingURL
+	s.mu.RUnlock()
+
+	baseURL := updater.BaseHTTPURLFromSignaling(sigURL)
+	if baseURL == "" {
+		http.Error(w, `{"message":"URL do servidor de sinalizacao nao configurada"}`, http.StatusBadRequest)
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, baseURL+"/api/stats", nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if adminKey := r.Header.Get("X-Admin-Key"); adminKey != "" {
+		req.Header.Set("X-Admin-Key", adminKey)
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 4*1024*1024))
 }
 
 func (s *LocalServer) getLastUpdateError() string {

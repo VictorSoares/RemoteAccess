@@ -3613,11 +3613,6 @@ async function authFleetAdmin() {
 async function loadFleetTab(manual = false) {
   const grid = document.getElementById('fleet-cards-grid');
   const authBox = document.getElementById('fleet-auth-box');
-  const base = getCloudHttpBase();
-  if (!base) {
-    if (grid) grid.innerHTML = '<span class="empty-state-text">URL do servidor de sinalização não configurada.</span>';
-    return;
-  }
 
   if (manual && grid) {
     grid.innerHTML = '<span class="empty-state-text">⏳ Carregando máquinas online...</span>';
@@ -3628,7 +3623,7 @@ async function loadFleetTab(manual = false) {
   if (adminKey) headers['X-Admin-Key'] = adminKey;
 
   try {
-    const res = await fetch(base + '/api/stats', { headers });
+    const res = await fetch('/api/cloud-fleet', { headers });
     if (res.status === 401 || res.status === 403) {
       if (authBox) authBox.style.display = 'flex';
       if (grid) grid.innerHTML = '<span class="empty-state-text">Informe a Admin Key acima para visualizar a frota.</span>';
@@ -3637,7 +3632,8 @@ async function loadFleetTab(manual = false) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (authBox) authBox.style.display = 'none';
-    fleetHostsCache = Array.isArray(data.hosts) ? data.hosts : [];
+    const rawList = Array.isArray(data.peers) ? data.peers : (Array.isArray(data.hosts) ? data.hosts : []);
+    fleetHostsCache = rawList.filter(p => p.is_host !== false);
     renderFleetCards();
   } catch (err) {
     if (grid) {
@@ -3652,6 +3648,14 @@ async function loadFleetTab(manual = false) {
   }
 }
 
+function formatFleetUptime(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const h = String(Math.floor(s / 3600)).padStart(2, '0');
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const r = String(s % 60).padStart(2, '0');
+  return `${h}:${m}:${r}`;
+}
+
 function renderFleetCards() {
   const grid = document.getElementById('fleet-cards-grid');
   const countBadge = document.getElementById('fleet-count-badge');
@@ -3661,7 +3665,8 @@ function renderFleetCards() {
   const myIdClean = (myHostInfo.id || '').replace(/\D/g, '');
   const filtered = fleetHostsCache.filter(h => {
     if (!query) return true;
-    const hay = `${h.alias || ''} ${h.id || ''} ${h.ip || ''} ${h.version || ''} ${h.os || ''}`.toLowerCase();
+    const ip = h.remote_addr || h.ip || '';
+    const hay = `${h.alias || ''} ${h.id || ''} ${ip} ${h.version || ''} ${h.os || ''}`.toLowerCase();
     return hay.includes(query);
   });
 
@@ -3681,7 +3686,10 @@ function renderFleetCards() {
     const verBadge = h.version ? `<span class="fleet-badge ver">${escapeHtmlFleet(h.version)}</span>` : '<span class="fleet-badge">legado</span>';
     const adminBadge = h.is_admin ? '<span class="fleet-badge admin">🛡️ ADMIN</span>' : '';
     const osBadge = h.os ? `<span class="fleet-badge">${escapeHtmlFleet(h.os)}</span>` : '';
-    const pwdless = h.passwordless ? '<span class="fleet-badge ver">🔓 Sem Senha</span>' : '';
+    const isPwdless = !!h.passwordless || (Number(h.passwordless_sec) || 0) > 0;
+    const pwdless = isPwdless ? '<span class="fleet-badge ver">🔓 Sem Senha</span>' : '';
+    const ipText = h.remote_addr || h.ip || '-';
+    const uptimeText = h.uptime || formatFleetUptime(h.duration_sec);
 
     return `
       <div class="fleet-card bento-enter">
@@ -3696,11 +3704,11 @@ function renderFleetCards() {
           ${verBadge}${adminBadge}${osBadge}${pwdless}
         </div>
         <div class="fleet-meta">
-          <span>🌐 ${escapeHtmlFleet(h.ip || '-')}</span>
-          <span>⏱️ ${escapeHtmlFleet(h.uptime || '00:00:00')}</span>
+          <span>🌐 ${escapeHtmlFleet(ipText)}</span>
+          <span>⏱️ ${escapeHtmlFleet(uptimeText)}</span>
         </div>
         <div class="fleet-card-actions">
-          <button class="fleet-btn-connect" ${isSelf ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''} onclick="connectFromFleet('${escapeHtmlFleet(cleanId)}', ${!!h.passwordless})">
+          <button class="fleet-btn-connect" ${isSelf ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''} onclick="connectFromFleet('${escapeHtmlFleet(cleanId)}', ${isPwdless})">
             ${isSelf ? '💻 Este PC' : '🚀 Acessar'}
           </button>
         </div>
