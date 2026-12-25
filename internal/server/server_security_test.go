@@ -247,3 +247,37 @@ func TestSessionAndElevationEndpointsRequireCSRFToken(t *testing.T) {
 		t.Errorf("expected elevation field in /api/system-info response")
 	}
 }
+
+func TestHandleHostInfoNoRWMutexDeadlock(t *testing.T) {
+	srv, cleanup := setupTestServer(t)
+	defer cleanup()
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				srv.mu.Lock()
+				srv.cloudStatus = "connected"
+				srv.mu.Unlock()
+			}
+		}
+	}()
+
+	for i := 0; i < 50; i++ {
+		req := httptest.NewRequest("GET", "/api/host-info", nil)
+		w := httptest.NewRecorder()
+		srv.handleHostInfo(w, req)
+		if w.Code != http.StatusOK {
+			close(stop)
+			<-done
+			t.Fatalf("/api/host-info expected 200, got %d", w.Code)
+		}
+	}
+	close(stop)
+	<-done
+}

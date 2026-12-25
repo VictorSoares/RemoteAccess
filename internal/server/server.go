@@ -674,31 +674,49 @@ func (s *LocalServer) handleLogs(w http.ResponseWriter, r *http.Request) {
 
 func (s *LocalServer) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-
+	id := s.Config.Data.ID
+	alias := s.Config.Data.Alias
 	pwd := s.Config.Data.Password
+	quality := s.Config.Data.Quality
+	fps := s.Config.Data.FPS
+	autoStart := s.Config.Data.AutoStart
+	signalingURL := s.Config.Data.SignalingURL
+	saveLogFile := s.Config.Data.SaveLogFile
+	cloudStatus := s.cloudStatus
+	passwordlessUntil := s.passwordlessUntil
+	lastUpdateError := s.lastUpdateError
+	s.mu.RUnlock()
+
+	hasPassword := len(pwd) > 0
 	if !s.validateLocalRequest(r) {
 		pwd = "••••••••"
 	}
 
+	pwlessRemaining := 0
+	if !passwordlessUntil.IsZero() {
+		if rem := int(time.Until(passwordlessUntil).Seconds()); rem > 0 {
+			pwlessRemaining = rem
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":            s.Config.Data.ID,
-		"alias":         s.Config.Data.Alias,
-		"password":      pwd,
-		"has_password":  len(s.Config.Data.Password) > 0,
-		"quality":       s.Config.Data.Quality,
-		"fps":           s.Config.Data.FPS,
-		"auto_start":    s.Config.Data.AutoStart,
-		"signaling_url": s.Config.Data.SignalingURL,
-		"save_log_file": s.Config.Data.SaveLogFile,
-		"cloud_status":  s.cloudStatus,
-		"mac":           wol.GetPrimaryMACAddress(),
+		"id":                        id,
+		"alias":                     alias,
+		"password":                  pwd,
+		"has_password":              hasPassword,
+		"quality":                   quality,
+		"fps":                       fps,
+		"auto_start":                autoStart,
+		"signaling_url":             signalingURL,
+		"save_log_file":             saveLogFile,
+		"cloud_status":              cloudStatus,
+		"mac":                       wol.GetPrimaryMACAddress(),
 		"is_admin":                  config.IsAdmin(),
 		"is_installed":              config.IsInstalled(),
 		"elevation":                 elevation.GetStatus(),
-		"passwordless_remaining_sec": s.passwordlessRemainingSec(),
-		"update_error":              s.getLastUpdateError(),
+		"passwordless_remaining_sec": pwlessRemaining,
+		"update_error":              lastUpdateError,
 	})
 }
 
